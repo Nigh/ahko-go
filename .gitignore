@@ -1,0 +1,34 @@
+# Build output
+/dist/
+/build/
+*.exe
+*.syso
+*.test
+*.out
+
+# Local user data
+setting.ini
+setting.ini.*
+*.log
+/cache/
+
+# Local development files
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Private release material
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Local environment
+.env
+.env.*
+
+# Reference checkouts and task input
+/references/
+/GOAL.md
