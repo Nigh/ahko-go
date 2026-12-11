@@ -342,7 +342,6 @@ func nonzeroError(err error) error {
 }
 
 type taskXML struct {
-	Description string `xml:"RegistrationInfo>Description"`
 	Enabled   bool   `xml:"Settings>Enabled"`
 	RunLevel  string `xml:"Principals>Principal>RunLevel"`
 	Command   string `xml:"Actions>Exec>Command"`

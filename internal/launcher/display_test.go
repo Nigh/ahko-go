@@ -65,14 +65,9 @@ func TestLauncherScale(t *testing.T) {
 func TestFullscreenBounds(t *testing.T) {
 	monitor := Rect{-1920, 0, 1920, 1080}
 	cases := []struct {
-		name      string
-		bounds    Rect
-		visible   bool
-		minimized bool
-		shell     bool
-		want      bool
 		name                                 string
 		bounds                               Rect
+		visible, minimized, maximized, shell bool
 		want                                 bool
 	}{
 		{"borderless full screen", monitor, true, false, false, false, true},
