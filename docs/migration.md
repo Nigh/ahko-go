@@ -27,7 +27,7 @@ The launcher uses Windows Shell associations for `.lnk`, `.url`, executables, fi
 
 ## Startup task
 
-The new app manages only `\ahko-go`. It does not delete or rewrite the original project's startup task. A task with the new name is changed only when its XML identifies ahko; another program's task is rejected. Save settings after moving `ahko.exe` to repair its path. Administrator startup uses the normal UAC prompt.
+The new app manages only `\ahko-go`. It does not delete or rewrite the original project's startup task. Ownership requires the `ahko.exe` command plus the app-specific `--ahko-startup-task` argument. Save settings after moving `ahko.exe` to repair its path. Administrator startup uses the normal UAC prompt.
 
 ## Updates
 

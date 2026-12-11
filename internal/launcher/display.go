@@ -72,7 +72,7 @@ func LauncherScale(workArea Rect, requested float64) float64 {
 	return math.Max(scale, 0.01)
 }
 
-func IsFullscreen(bounds, monitor Rect, visible, minimized, shellWindow bool) bool {
-	return visible && !minimized && !shellWindow &&
+func IsFullscreen(bounds, monitor Rect, visible, minimized, maximized, shellWindow bool) bool {
+	return visible && !minimized && !maximized && !shellWindow &&
 		bounds.Width > 0 && bounds.Height > 0 && bounds == monitor
 }

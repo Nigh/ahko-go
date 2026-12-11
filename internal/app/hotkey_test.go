@@ -28,3 +28,12 @@ func TestShortcutConversionRoundTrip(t *testing.T) {
 		t.Fatal("accepted unsupported shortcut modifier")
 	}
 }
+func TestKeyName(t *testing.T) {
+	for key, want := range map[uint32]string{
+		'A': "a", '7': "7", 0x70: "F1", 0x7b: "F12", vkBacktick: "`", 0x7c: "",
+	} {
+		if got := keyName(key); got != want {
+			t.Errorf("keyName(%#x) = %q, want %q", key, got, want)
+		}
+	}
+}

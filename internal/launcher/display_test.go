@@ -65,23 +65,22 @@ func TestLauncherScale(t *testing.T) {
 func TestFullscreenBounds(t *testing.T) {
 	monitor := Rect{-1920, 0, 1920, 1080}
 	cases := []struct {
-		name      string
-		bounds    Rect
-		visible   bool
-		minimized bool
-		shell     bool
-		want      bool
+		name                                 string
+		bounds                               Rect
+		visible, minimized, maximized, shell bool
+		want                                 bool
 	}{
-		{"borderless full screen", monitor, true, false, false, true},
-		{"maximized work area", Rect{-1920, 0, 1920, 1040}, true, false, false, false},
-		{"hidden", monitor, false, false, false, false},
-		{"minimized", monitor, true, true, false, false},
-		{"desktop", monitor, true, false, true, false},
-		{"empty bounds", Rect{}, true, false, false, false},
+		{"borderless full screen", monitor, true, false, false, false, true},
+		{"maximized full monitor", monitor, true, false, true, false, false},
+		{"maximized work area", Rect{-1920, 0, 1920, 1040}, true, false, true, false, false},
+		{"hidden", monitor, false, false, false, false, false},
+		{"minimized", monitor, true, true, false, false, false},
+		{"desktop", monitor, true, false, false, true, false},
+		{"empty bounds", Rect{}, true, false, false, false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := IsFullscreen(tc.bounds, monitor, tc.visible, tc.minimized, tc.shell); got != tc.want {
+			if got := IsFullscreen(tc.bounds, monitor, tc.visible, tc.minimized, tc.maximized, tc.shell); got != tc.want {
 				t.Fatalf("IsFullscreen() = %v, want %v", got, tc.want)
 			}
 		})

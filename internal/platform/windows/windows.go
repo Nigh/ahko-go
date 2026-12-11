@@ -12,10 +12,16 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 
 	"github.com/Nigh/ahko-go/internal/launcher"
+)
+
+const (
+	shellExecuteNoCloseProcess = 0x00000040
+	shellExecuteNoAsync        = 0x00000100
 )
 
 type InputEvent struct {
@@ -50,7 +56,7 @@ func Launch(path string, elevated bool) error {
 	if err != nil {
 		return err
 	}
-	info := shellExecuteInfo{Size: uint32(unsafe.Sizeof(shellExecuteInfo{})), Mask: 0x00000040, Verb: v, File: p, Directory: work, Show: 1}
+	info := shellExecuteInfo{Size: uint32(unsafe.Sizeof(shellExecuteInfo{})), Mask: shellExecuteNoCloseProcess | shellExecuteNoAsync, Verb: v, File: p, Directory: work, Show: 1}
 	r, _, callErr := proc(shell32, "ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
 	if r == 0 {
 		if callErr != syscall.Errno(0) {
@@ -128,6 +134,7 @@ func IsFullscreen(hwnd uintptr) bool {
 	if visible == 0 || iconic != 0 || shellWindow(hwnd) {
 		return false
 	}
+	maximized, _, _ := proc(user32, "IsZoomed").Call(hwnd)
 	var window rect
 	dwm := syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmGetWindowAttribute")
 	hr, _, _ := dwm.Call(hwnd, 9, uintptr(unsafe.Pointer(&window)), unsafe.Sizeof(window))
@@ -145,7 +152,7 @@ func IsFullscreen(hwnd uintptr) bool {
 	ok, _, _ := proc(user32, "GetMonitorInfoW").Call(monitor, uintptr(unsafe.Pointer(&mi)))
 	bounds := launcher.Rect{X: int(window.Left), Y: int(window.Top), Width: int(window.Right - window.Left), Height: int(window.Bottom - window.Top)}
 	monitorBounds := launcher.Rect{X: int(mi.Monitor.Left), Y: int(mi.Monitor.Top), Width: int(mi.Monitor.Right - mi.Monitor.Left), Height: int(mi.Monitor.Bottom - mi.Monitor.Top)}
-	return ok != 0 && launcher.IsFullscreen(bounds, monitorBounds, true, false, false)
+	return ok != 0 && launcher.IsFullscreen(bounds, monitorBounds, true, false, maximized != 0, false)
 }
 
 func shellWindow(hwnd uintptr) bool {
@@ -190,18 +197,63 @@ type message struct {
 	Point          point
 	Private        uint32
 }
-type hookCallback func(uintptr, uintptr, unsafe.Pointer) uintptr
+type hookEventQueue struct{ events chan InputEvent }
+
+var (
+	activeHookEvents  atomic.Pointer[hookEventQueue]
+	inputHookCallback = syscall.NewCallback(inputHookProc)
+)
+
+func inputHookProc(code, wp uintptr, lp unsafe.Pointer) uintptr {
+	if int32(code) >= 0 {
+		if queue := activeHookEvents.Load(); queue != nil {
+			var event InputEvent
+			switch uint32(wp) {
+			case wmKeyDown, wmSysKeyDown:
+				event.RootWindow = rootForeground()
+				event.Key = (*lowLevelKeyboard)(lp).VK
+				event.Modifiers = modifierState()
+				sendHookEvent(queue, event)
+			case wmKeyUp, wmSysKeyUp:
+				event.RootWindow = rootForeground()
+				event.Key = (*lowLevelKeyboard)(lp).VK
+				event.KeyUp = true
+				event.Modifiers = modifierState()
+				sendHookEvent(queue, event)
+			case wmLButtonDown, wmRButtonDown, wmMButtonDown, wmXButtonDown:
+				event.RootWindow = rootForeground()
+				event.Mouse = true
+				mouse := (*lowLevelMouse)(lp)
+				event.MouseX, event.MouseY = mouse.Point.X, mouse.Point.Y
+				sendHookEvent(queue, event)
+			}
+		}
+	}
+	result, _, _ := proc(user32, "CallNextHookEx").Call(0, code, wp, uintptr(lp))
+	return result
+}
+
+func sendHookEvent(queue *hookEventQueue, event InputEvent) {
+	select {
+	case queue.events <- event:
+	default:
+	}
+}
 
 func StartInputHooks(handler func(InputEvent)) (func(), error) {
 	if handler == nil {
 		return nil, errors.New("input hook handler is nil")
 	}
 	events := make(chan InputEvent, 256)
+	queue := &hookEventQueue{events: events}
+	if !activeHookEvents.CompareAndSwap(nil, queue) {
+		return nil, errors.New("input hooks are already active")
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for e := range events {
-			handler(e)
+		for event := range events {
+			handler(event)
 		}
 	}()
 	ready := make(chan error, 1)
@@ -213,46 +265,8 @@ func StartInputHooks(handler func(InputEvent)) (func(), error) {
 		threadID = id
 		var msg message
 		proc(user32, "PeekMessageW").Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 0)
-		cb := hookCallback(func(code, wp uintptr, lp unsafe.Pointer) uintptr {
-			if int32(code) >= 0 {
-				var e InputEvent
-				switch uint32(wp) {
-				case wmKeyDown, wmSysKeyDown:
-					e.RootWindow = rootForeground()
-					k := (*lowLevelKeyboard)(lp)
-					e.Key = k.VK
-					e.Modifiers = modifierState()
-					select {
-					case events <- e:
-					default:
-					}
-				case wmKeyUp, wmSysKeyUp:
-					e.RootWindow = rootForeground()
-					k := (*lowLevelKeyboard)(lp)
-					e.Key = k.VK
-					e.KeyUp = true
-					e.Modifiers = modifierState()
-					select {
-					case events <- e:
-					default:
-					}
-				case wmLButtonDown, wmRButtonDown, wmMButtonDown, wmXButtonDown:
-					e.RootWindow = rootForeground()
-					e.Mouse = true
-					p := (*lowLevelMouse)(lp)
-					e.MouseX, e.MouseY = p.Point.X, p.Point.Y
-					select {
-					case events <- e:
-					default:
-					}
-				}
-			}
-			r, _, _ := proc(user32, "CallNextHookEx").Call(0, code, wp, uintptr(lp))
-			return r
-		})
-		cbPtr := syscall.NewCallback(cb)
-		keyboard, _, errK := proc(user32, "SetWindowsHookExW").Call(whKeyboardLL, cbPtr, 0, 0)
-		mouse, _, errM := proc(user32, "SetWindowsHookExW").Call(whMouseLL, cbPtr, 0, 0)
+		keyboard, _, errK := proc(user32, "SetWindowsHookExW").Call(whKeyboardLL, inputHookCallback, 0, 0)
+		mouse, _, errM := proc(user32, "SetWindowsHookExW").Call(whMouseLL, inputHookCallback, 0, 0)
 		if keyboard == 0 || mouse == 0 {
 			if keyboard != 0 {
 				proc(user32, "UnhookWindowsHookEx").Call(keyboard)
@@ -260,6 +274,7 @@ func StartInputHooks(handler func(InputEvent)) (func(), error) {
 			if mouse != 0 {
 				proc(user32, "UnhookWindowsHookEx").Call(mouse)
 			}
+			activeHookEvents.CompareAndSwap(queue, nil)
 			if keyboard == 0 {
 				ready <- fmt.Errorf("install keyboard hook: %w", nonzeroError(errK))
 			} else {
@@ -277,6 +292,7 @@ func StartInputHooks(handler func(InputEvent)) (func(), error) {
 		}
 		proc(user32, "UnhookWindowsHookEx").Call(keyboard)
 		proc(user32, "UnhookWindowsHookEx").Call(mouse)
+		activeHookEvents.CompareAndSwap(queue, nil)
 		close(events)
 	}()
 	if err := <-ready; err != nil {
@@ -284,8 +300,15 @@ func StartInputHooks(handler func(InputEvent)) (func(), error) {
 		return nil, err
 	}
 	var once sync.Once
-	return func() { once.Do(func() { proc(user32, "PostThreadMessageW").Call(threadID, wmQuit, 0, 0); <-done }) }, nil
+	return func() {
+		once.Do(func() {
+			activeHookEvents.CompareAndSwap(queue, nil)
+			proc(user32, "PostThreadMessageW").Call(threadID, wmQuit, 0, 0)
+			<-done
+		})
+	}, nil
 }
+
 func rootForeground() uintptr {
 	hwnd := foregroundHandle()
 	if hwnd == 0 {
@@ -319,10 +342,10 @@ func nonzeroError(err error) error {
 }
 
 type taskXML struct {
-	Enabled     bool   `xml:"Settings>Enabled"`
-	RunLevel    string `xml:"Principals>Principal>RunLevel"`
-	Command     string `xml:"Actions>Exec>Command"`
-	Description string `xml:"RegistrationInfo>Description"`
+	Enabled   bool   `xml:"Settings>Enabled"`
+	RunLevel  string `xml:"Principals>Principal>RunLevel"`
+	Command   string `xml:"Actions>Exec>Command"`
+	Arguments string `xml:"Actions>Exec>Arguments"`
 }
 
 func StartupStatus(_ string) (enabled, elevated bool, err error) {
@@ -396,10 +419,7 @@ func startupTaskFileExists(systemRoot string) (bool, error) {
 }
 
 func ownsStartupTask(task taskXML) bool {
-	if strings.EqualFold(strings.TrimSpace(task.Description), "ahko-go") {
-		return true
-	}
-	return strings.EqualFold(filepath.Base(strings.Trim(task.Command, `"`)), "ahko.exe")
+	return ownsStartupAction(task.Command, task.Arguments)
 }
 
 func taskRun(elevated bool, args ...string) error {
