@@ -30,7 +30,7 @@ Linux/macOS cross-build:
 bash scripts/build.sh
 ```
 
-Both scripts were verified on Windows. Linux/macOS cross-building remains pending verification on those hosts and CI.
+Both scripts were verified on Windows. Linux cross-building passed GitHub CI with Go 1.27.3; macOS cross-building remains unverified.
 
 Override build metadata with `VERSION` and `GITHUB_SHA`, or pass `-Version` and `-Commit` to the PowerShell script. Use SemVer tags such as `v1.2.3`; the app stores the version without the leading `v`.
 
