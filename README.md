@@ -55,6 +55,6 @@ Settings select display 0 (primary), 1–9 (display order), 10 (mouse), or 11 (f
 
 The app reads legacy `setting.ini` fields and preserves unknown entries. It uses the executable folder when writable; otherwise it copies the portable INI to the user config folder. Once that fallback exists, it remains authoritative.
 
-Automatic updates are disabled until a Go-only release feed is configured. This prevents an old AutoHotkey release from replacing the Go executable. The updater requires HTTPS, SemVer increase, SHA-256 match, a root-only `ahko.exe` archive, user approval, and rollback confirmation. SHA-256 verifies file integrity; it does not authenticate a release independently of GitHub HTTPS.
+Automatic updates are disabled until a Go-only release feed is configured. This prevents an old AutoHotkey release from replacing the Go executable. When enabled, update requests honor environment proxies and the Windows system proxy. The updater requires HTTPS, SemVer increase, SHA-256 match, a root-only `ahko.exe` archive, user approval, and rollback confirmation. SHA-256 verifies file integrity; it does not authenticate a release independently of GitHub HTTPS.
 
 See [migration notes](docs/migration.md), [feature status](docs/feature-parity.md), and [testing](docs/testing.md).

@@ -94,3 +94,28 @@ func TestScanSkipsPNGAndEmptyCategoriesBeforeCapacity(t *testing.T) {
 		t.Fatalf("custom icon path: %+v", items[0])
 	}
 }
+func TestScanSecondLevelCapacityAndFoldersAreLeaves(t *testing.T) {
+	root := t.TempDir()
+	category := filepath.Join(root, "Category")
+	if err := os.MkdirAll(category, 0755); err != nil {
+		t.Fatal(err)
+	}
+	put(t, category, "Folder/inside.exe")
+	for i := range 20 {
+		put(t, category, "Target"+string(rune('A'+i))+".url")
+	}
+
+	items, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || len(items[0].Children) != MaxItems {
+		t.Fatalf("category targets: %+v", items)
+	}
+	if got := items[0].Children[0]; got.Name != "Folder" || !got.Directory || len(got.Children) != 0 {
+		t.Fatalf("nested folder must be launch target, got %+v", got)
+	}
+	if got := items[0].Children[MaxItems-1].Name; got != "TargetO.url" {
+		t.Fatalf("sorted second-level cap ends at %q", got)
+	}
+}

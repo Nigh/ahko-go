@@ -2,11 +2,7 @@
 
 package windows
 
-import (
-	"errors"
-
-	"github.com/Nigh/ahko-go/internal/launcher"
-)
+import "errors"
 
 type InputEvent struct {
 	Key        uint32
@@ -21,7 +17,8 @@ type InputEvent struct {
 var errUnsupported = errors.New("Windows platform feature unavailable")
 
 func Launch(string, bool) error                        { return errUnsupported }
-func Foreground() (uintptr, launcher.Rect)             { return 0, launcher.Rect{} }
+func Foreground() (uintptr, int64)                     { return 0, 0 }
+func FileIcon(string, int) ([]byte, error)             { return nil, errUnsupported }
 func IsFullscreen(uintptr) bool                        { return false }
 func IsWindowAt(uintptr, int32, int32) bool            { return false }
 func StartInputHooks(func(InputEvent)) (func(), error) { return nil, errUnsupported }

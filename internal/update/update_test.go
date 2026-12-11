@@ -53,6 +53,26 @@ func TestCheckDoesNotOfferDowngrade(t *testing.T) {
 		t.Fatalf("wrong asset: %#v", result.Asset)
 	}
 }
+func TestRequestsRejectHTTPSDowngradeRedirects(t *testing.T) {
+	insecure := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("followed redirect to HTTP")
+	}))
+	defer insecure.Close()
+	redirect := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, insecure.URL, http.StatusFound)
+	}))
+	defer redirect.Close()
+
+	if _, err := Check(context.Background(), redirect.Client(), redirect.URL, "1.0.0", "windows", "amd64"); err == nil {
+		t.Fatal("Check followed HTTPS downgrade redirect")
+	}
+	err := Download(context.Background(), redirect.Client(), Asset{
+		URL: redirect.URL, SHA256: strings.Repeat("0", 64),
+	}, filepath.Join(t.TempDir(), "release.zip"))
+	if err == nil {
+		t.Fatal("Download followed HTTPS downgrade redirect")
+	}
+}
 
 func TestVerifyFileRejectsHashMismatch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "file")

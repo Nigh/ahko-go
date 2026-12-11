@@ -197,7 +197,8 @@ func Check(ctx context.Context, client *http.Client, manifestURL, currentVersion
 	if err != nil {
 		return result, err
 	}
-	resp, err := client.Do(req)
+	requestClient := httpsClient(client)
+	resp, err := requestClient.Do(req)
 	if err != nil {
 		return result, err
 	}
@@ -253,6 +254,24 @@ func Check(ctx context.Context, client *http.Client, manifestURL, currentVersion
 	return result, nil
 }
 
+func httpsClient(client *http.Client) *http.Client {
+	secure := *client
+	checkRedirect := client.CheckRedirect
+	secure.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := validateHTTPSURL(req.URL.String()); err != nil {
+			return fmt.Errorf("refusing insecure redirect: %w", err)
+		}
+		if checkRedirect != nil {
+			return checkRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &secure
+}
+
 func validateHTTPSURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -282,7 +301,8 @@ func Download(ctx context.Context, client *http.Client, asset Asset, dst string)
 	if err != nil {
 		return err
 	}
-	resp, err := client.Do(req)
+	requestClient := httpsClient(client)
+	resp, err := requestClient.Do(req)
 	if err != nil {
 		return err
 	}

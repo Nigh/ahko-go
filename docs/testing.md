@@ -19,6 +19,7 @@ On Windows PowerShell, use the release build instead of the final shell command:
 ```
 
 Tests cover INI parsing/atomic replacement/unknown fields/malformed-config repair, legacy config copy, shortcut syntax and F-key names, Unicode and two-level scanning, 16-item caps, explicit and duplicate keys, icons, empty categories, launcher state and repeat filtering, display selection including taskbar bounds/scaling, maximized-window full-screen exclusion, SemVer, SHA-256 rejection, bounded downloads, and unsafe ZIP rejection. Windows CI compiles the native platform implementation, builds the resource-embedded EXE, and tests Task Scheduler ownership markers, arguments, elevation transitions, XML decoding, and command-line helpers; it does not change the host's real startup task.
+The MyGo Native UI tester checks launcher root/category navigation. Windows-only tests verify Shell icon extraction at 64×64 and `ShellExecuteExW` shortcut arguments and stored working directory using temporary files.
 
 ## Performance measurement
 
@@ -28,9 +29,15 @@ Measure scanner cost on a fixed 40-target, two-level fixture:
 go test ./internal/scanner -run '^$' -bench '^BenchmarkScan$' -benchmem -benchtime=1s
 ```
 
-Measured on Windows 10 build 26300, amd64, Go 1.27.3, AMD Ryzen 5 3600: the 40-target/two-level scanner fixture took 388,720 ns/op, 26,585 B/op, and 366 allocs/op. The rebuilt release EXE measured 13,745,664 bytes (13.1 MiB), above the 10 MB goal. These are single-run measurements, not service-level guarantees.
+Measure Shell icon extraction on Windows:
 
-Measure hotkey-to-visible latency, idle CPU, working set, and handle counts on a real Windows session. Use a disposable Watch Folder, repeat show/hide and category changes, and record OS build, DPI, and monitor setup. These desktop measurements remain pending; never infer them from unit tests.
+```powershell
+go test ./internal/platform/windows -run '^$' -bench '^BenchmarkFileIcon$' -benchmem -benchtime=1s
+```
+
+On Windows 11 Pro build 26300, amd64, Go 1.27.3, Ryzen 5 3600: scanner measured 297,143 ns/op, 26,682 B/op, 366 allocs/op; Shell icon extraction measured 7,596,977 ns/op, 1,123,495 B/op, 40 allocs/op; release EXE measured 13,748,224 bytes (13.1 MiB), above the 10 MB goal. An isolated hidden instance used 0.0% CPU over a 5s idle sample, with 114,339,840 bytes working set, 117,772,288 bytes private memory, and 734 handles. Single-run measurements; hotkey latency and repeated-cycle leaks remain unmeasured.
+
+Measure hotkey-to-visible latency and resource growth across repeated show/hide/category cycles on a real Windows session. Current sample records one hidden-process snapshot only; it does not measure hotkey latency or prove leak-free cycles. Use a disposable Watch Folder, record OS build, DPI, and monitor setup.
 
 ## Windows desktop acceptance
 

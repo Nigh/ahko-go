@@ -55,6 +55,6 @@ Watch Folder/
 
 程序读取旧版 `setting.ini` 并保留未知字段。程序目录可写时优先使用该目录；否则将原配置复制到用户配置目录。回退配置存在后，后续启动继续使用该文件。
 
-正式配置 Go 专用更新源前，自动更新保持禁用，避免旧 AutoHotkey Release 覆盖 Go 版本。更新器要求 HTTPS、语义化版本递增、SHA-256 匹配、压缩包根目录仅含 `ahko.exe`、用户确认，并在启动失败时回滚。SHA-256 验证文件完整性，不提供独立于 GitHub HTTPS 的发布者身份认证。
+正式配置 Go 专用更新源前，自动更新保持禁用，避免旧 AutoHotkey Release 覆盖 Go 版本。启用后，更新请求使用环境代理或 Windows 系统代理。更新器要求 HTTPS、语义化版本递增、SHA-256 匹配、压缩包根目录仅含 `ahko.exe`、用户确认，并在启动失败时回滚。SHA-256 验证文件完整性，不提供独立于 GitHub HTTPS 的发布者身份认证。
 
 见[迁移说明](docs/migration.md)、[功能对应表](docs/feature-parity.md)和[测试说明](docs/testing.md)。

@@ -171,6 +171,10 @@ func (a *application) cleanup() {
 		a.hookStop()
 		a.hookStop = nil
 	}
+	if a.hotkeyAccel != "" {
+		mygo.GlobalShortcut.Unregister(a.hotkeyAccel)
+		a.hotkeyAccel = ""
+	}
 	if a.tray != nil {
 		a.tray.Destroy()
 		a.tray = nil
@@ -353,14 +357,14 @@ func (a *application) showLauncher() {
 	if a.mainWindow == nil {
 		return
 	}
-	hwnd, foreground := windows.Foreground()
+	hwnd, foregroundID := windows.Foreground()
 	if !a.cfg.Fullscreen && windows.IsFullscreen(hwnd) {
 		return
 	}
 	a.state.Show()
 	a.keyEdges = launcher.KeyEdges{}
 	a.refreshPage()
-	if !a.positionLauncher(foreground) {
+	if !a.positionLauncher(foregroundID) {
 		a.hideLauncher()
 		return
 	}
@@ -383,14 +387,14 @@ func (a *application) hideLauncher() {
 	a.keyEdges = launcher.KeyEdges{}
 }
 
-func (a *application) positionLauncher(foreground launcher.Rect) bool {
+func (a *application) positionLauncher(foregroundID int64) bool {
 	displays := mygo.Screen.Displays()
 	if len(displays) == 0 {
 		a.status.Set("No display is available.")
 		return false
 	}
 	rects := make([]launcher.Rect, len(displays))
-	primary := -1
+	primary, foregroundIndex := -1, -1
 	for i, d := range displays {
 		bounds := d.Bounds
 		if bounds.Width <= 0 || bounds.Height <= 0 {
@@ -400,10 +404,13 @@ func (a *application) positionLauncher(foreground launcher.Rect) bool {
 		if d.Primary {
 			primary = i
 		}
+		if foregroundID != 0 && d.ID == foregroundID {
+			foregroundIndex = i
+		}
 	}
 	cursor := mygo.Screen.CursorScreenPoint()
 	mouse := launcher.Point{X: cursor.X, Y: cursor.Y}
-	index := launcher.SelectDisplay(a.cfg.ShowAt, rects, primary, mouse, foreground)
+	index := launcher.SelectDisplay(a.cfg.ShowAt, rects, primary, mouse, foregroundIndex)
 	if index < 0 {
 		a.status.Set("No usable display is available.")
 		return false
@@ -431,8 +438,8 @@ func (a *application) displaysChanged() {
 	a.iconSignals = make(map[string]*ui.Signal[*ui.Bitmap])
 	a.iconLoading = make(map[string]bool)
 	if a.state.Visible {
-		_, foreground := windows.Foreground()
-		if !a.positionLauncher(foreground) {
+		_, foregroundID := windows.Foreground()
+		if !a.positionLauncher(foregroundID) {
 			a.hideLauncher()
 			return
 		}
