@@ -71,6 +71,9 @@ func TestFullscreenBounds(t *testing.T) {
 		minimized bool
 		shell     bool
 		want      bool
+		name                                 string
+		bounds                               Rect
+		want                                 bool
 	}{
 		{"borderless full screen", monitor, true, false, false, false, true},
 		{"maximized full monitor", monitor, true, false, true, false, false},

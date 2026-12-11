@@ -342,10 +342,11 @@ func nonzeroError(err error) error {
 }
 
 type taskXML struct {
-	Enabled     bool   `xml:"Settings>Enabled"`
-	RunLevel    string `xml:"Principals>Principal>RunLevel"`
-	Command     string `xml:"Actions>Exec>Command"`
 	Description string `xml:"RegistrationInfo>Description"`
+	Enabled   bool   `xml:"Settings>Enabled"`
+	RunLevel  string `xml:"Principals>Principal>RunLevel"`
+	Command   string `xml:"Actions>Exec>Command"`
+	Arguments string `xml:"Actions>Exec>Arguments"`
 }
 
 func StartupStatus(_ string) (enabled, elevated bool, err error) {

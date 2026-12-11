@@ -1,6 +1,7 @@
 package windows
 
 import "strings"
+
 const startupTaskMarker = "--ahko-startup-task"
 
 func quoteWindowsArg(value string) string {
