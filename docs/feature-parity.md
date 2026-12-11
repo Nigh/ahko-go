@@ -11,13 +11,13 @@ At 2026-12-11, upstream default branch was `main` at `8b45e6d7e731448d0b2e93c2d2
 | Root items and one category level | `internal/scanner`, `internal/app` | Scanner tests cover two-level scan and empty folders | Requires manual validation |
 | 16 items per page and key layout | `scanner.MaxItems`, `launcher.KeyboardLayout` | Scanner and state tests | Requires visual/key validation |
 | Explicit keys, deterministic automatic keys, duplicates | `internal/scanner` | Scanner tests | Requires manual key check |
-| Name PNG and category `_icon.png` | `internal/scanner`, lazy icon cache in `internal/app` | Scanner tests cover matching | Requires icon rendering check |
-| `.lnk`, `.url`, executable, folders, and `.ahk` association | Windows `ShellExecuteExW` | Cross-build only; no Shell integration test | Requires manual validation |
-| Transparent, topmost, non-activating launcher | MyGo window options and transparent root | No UI automation | Requires manual focus/alpha check |
-| Input holes pass through; outside click hides | MyGo input region plus temporary Windows mouse hook | Windows API compiles; no UI automation | Requires manual hit test |
+| Name PNG and category `_icon.png` | `internal/scanner`, cached custom PNGs and off-thread Windows Shell extraction in `internal/app`/`internal/platform/windows` | Scanner and Windows icon tests | Requires manual icon-rendering check |
+| `.lnk`, `.url`, executable, folders, and `.ahk` association | Windows `ShellExecuteExW`; `.lnk` working directory stays with shortcut | Windows integration test verifies `.lnk` arguments and working directory | `.url`, other associations, and missing `.ahk` association still need manual validation |
+| Transparent, topmost, non-activating launcher | MyGo window options and transparent root | MyGo Native UI test covers root/category navigation | Requires real-window focus and alpha checks |
+| Input holes pass through; outside click hides | MyGo input region plus temporary Windows mouse hook | Windows API compiles; no real-window automation | Requires manual hit test |
 | Shortcut recorder and AHK modifiers | MyGo recorder plus `internal/config.ParseHotkey` | Parser tests | Requires global-shortcut test |
 | Escape, backtick, modifier ignore, F-key trigger repeat filter | `internal/app` and `internal/launcher.State` | State/key-edge and key-name tests | Requires manual navigation and hotkey test |
-| Display selection by monitor bounds, work-area scaling, hotplug | `internal/launcher` and MyGo screen events | Tests include cursor in taskbar region | Mixed-DPI/hotplug needs real monitors |
+| Display selection by monitor bounds, work-area scaling, hotplug | `internal/launcher`, Win32 `MonitorFromWindow` ID, and MyGo DIP bounds | Selector and scaling tests | Mixed-DPI/hotplug needs real monitors |
 | Full-screen exclusion | DWM/Win32 bounds, maximized-window state, pure rectangle check | Tests distinguish maximized full-monitor windows | Games and borderless apps need manual test |
 | Legacy `setting.ini`, unknown keys, safe writes | `internal/config`, `internal/app/config_path.go` | Config and migration-copy tests | Read-only folder needs manual test |
 | Tray, More menu, settings, Reload, Exit | MyGo tray and native menus | No UI automation | Requires manual validation |

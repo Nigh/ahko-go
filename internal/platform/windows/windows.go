@@ -22,6 +22,7 @@ import (
 const (
 	shellExecuteNoCloseProcess = 0x00000040
 	shellExecuteNoAsync        = 0x00000100
+	monitorDefaultToNearest    = 2
 )
 
 type InputEvent struct {
@@ -52,9 +53,12 @@ func Launch(path string, elevated bool) error {
 		return err
 	}
 	v, _ := syscall.UTF16PtrFromString(verb)
-	work, err := syscall.UTF16PtrFromString(filepath.Dir(path))
-	if err != nil {
-		return err
+	var work *uint16
+	if dir := workingDirectory(path); dir != "" {
+		work, err = syscall.UTF16PtrFromString(dir)
+		if err != nil {
+			return err
+		}
 	}
 	info := shellExecuteInfo{Size: uint32(unsafe.Sizeof(shellExecuteInfo{})), Mask: shellExecuteNoCloseProcess | shellExecuteNoAsync, Verb: v, File: p, Directory: work, Show: 1}
 	r, _, callErr := proc(shell32, "ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
@@ -71,6 +75,13 @@ func Launch(path string, elevated bool) error {
 		syscall.CloseHandle(syscall.Handle(info.Process))
 	}
 	return nil
+}
+
+func workingDirectory(path string) string {
+	if strings.EqualFold(filepath.Ext(path), ".lnk") {
+		return ""
+	}
+	return filepath.Dir(path)
 }
 
 type shellExecuteInfo struct {
@@ -95,17 +106,13 @@ type monitorInfo struct {
 	Flags         uint32
 }
 
-func Foreground() (uintptr, launcher.Rect) {
+func Foreground() (uintptr, int64) {
 	hwnd, _, _ := proc(user32, "GetForegroundWindow").Call()
-	var r rect
 	if hwnd == 0 {
-		return 0, launcher.Rect{}
+		return 0, 0
 	}
-	ok, _, _ := proc(user32, "GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&r)))
-	if ok == 0 {
-		return hwnd, launcher.Rect{}
-	}
-	return hwnd, launcher.Rect{X: int(r.Left), Y: int(r.Top), Width: int(r.Right - r.Left), Height: int(r.Bottom - r.Top)}
+	monitor, _, _ := proc(user32, "MonitorFromWindow").Call(hwnd, monitorDefaultToNearest)
+	return hwnd, int64(monitor)
 }
 
 func IsWindowAt(hwnd uintptr, x, y int32) bool {
@@ -249,16 +256,24 @@ func StartInputHooks(handler func(InputEvent)) (func(), error) {
 	if !activeHookEvents.CompareAndSwap(nil, queue) {
 		return nil, errors.New("input hooks are already active")
 	}
-	done := make(chan struct{})
+	stopDispatch := make(chan struct{})
+	dispatchDone := make(chan struct{})
 	go func() {
-		defer close(done)
-		for event := range events {
-			handler(event)
+		defer close(dispatchDone)
+		for {
+			select {
+			case <-stopDispatch:
+				return
+			case event := <-events:
+				handler(event)
+			}
 		}
 	}()
 	ready := make(chan error, 1)
+	threadDone := make(chan struct{})
 	var threadID uintptr
 	go func() {
+		defer close(threadDone)
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		id, _, _ := proc(kernel32, "GetCurrentThreadId").Call()
@@ -275,12 +290,12 @@ func StartInputHooks(handler func(InputEvent)) (func(), error) {
 				proc(user32, "UnhookWindowsHookEx").Call(mouse)
 			}
 			activeHookEvents.CompareAndSwap(queue, nil)
+			close(stopDispatch)
 			if keyboard == 0 {
 				ready <- fmt.Errorf("install keyboard hook: %w", nonzeroError(errK))
 			} else {
 				ready <- fmt.Errorf("install mouse hook: %w", nonzeroError(errM))
 			}
-			close(events)
 			return
 		}
 		ready <- nil
@@ -293,10 +308,11 @@ func StartInputHooks(handler func(InputEvent)) (func(), error) {
 		proc(user32, "UnhookWindowsHookEx").Call(keyboard)
 		proc(user32, "UnhookWindowsHookEx").Call(mouse)
 		activeHookEvents.CompareAndSwap(queue, nil)
-		close(events)
+		close(stopDispatch)
 	}()
 	if err := <-ready; err != nil {
-		<-done
+		<-threadDone
+		<-dispatchDone
 		return nil, err
 	}
 	var once sync.Once
@@ -304,7 +320,8 @@ func StartInputHooks(handler func(InputEvent)) (func(), error) {
 		once.Do(func() {
 			activeHookEvents.CompareAndSwap(queue, nil)
 			proc(user32, "PostThreadMessageW").Call(threadID, wmQuit, 0, 0)
-			<-done
+			<-threadDone
+			<-dispatchDone
 		})
 	}, nil
 }

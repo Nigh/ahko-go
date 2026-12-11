@@ -17,7 +17,7 @@ var KeyboardLayout = [...]LayoutItem{
 	{"z", 1.5, 3}, {"x", 2.5, 3}, {"c", 3.5, 3}, {"v", 4.5, 3},
 }
 
-func SelectDisplay(showAt int, displays []Rect, primary int, mouse Point, foreground Rect) int {
+func SelectDisplay(showAt int, displays []Rect, primary int, mouse Point, foreground int) int {
 	if len(displays) == 0 {
 		return -1
 	}
@@ -33,12 +33,8 @@ func SelectDisplay(showAt int, displays []Rect, primary int, mouse Point, foregr
 				return i
 			}
 		}
-	case showAt == 11 && foreground.Width > 0 && foreground.Height > 0:
-		for i, d := range displays {
-			if contains(d, foreground.X+foreground.Width/2, foreground.Y+foreground.Height/2) {
-				return i
-			}
-		}
+	case showAt == 11 && valid(foreground):
+		return foreground
 	}
 	for i, d := range displays {
 		if contains(d, mouse.X, mouse.Y) {

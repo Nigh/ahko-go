@@ -2,14 +2,14 @@
 
 ## Runtime boundary
 
-`cmd/ahko` owns process flags and MyGo app startup. `internal/app` owns one launcher window, one settings window, shared config/state, tray, and orchestration. Native UI state changes run through `Window.Update`; blocking folder selection, scanning, ShellExecute, startup-task calls, icon loading, and network updates run off the UI thread.
+`cmd/ahko` owns process flags and MyGo app startup. `internal/app` owns one launcher window, one settings window, shared config/state, tray, and orchestration. Native UI state changes run through `Window.Update`; folder selection, scanning, ShellExecute, startup-task calls, custom PNG reads, and network updates run off the UI thread. Windows Shell icons use a locked COM worker thread.
 
 | Package | Responsibility |
 | --- | --- |
 | `internal/scanner` | Deterministic two-level directory scan, category filtering, icon matching, 16-item cap, explicit and automatic keys. |
 | `internal/config` | Legacy INI parser, AHK-style shortcut parser, unknown-field preservation, atomic save. |
 | `internal/launcher` | Keyboard layout, page state, key-repeat filtering, display selection, scaling, full-screen rectangle logic. |
-| `internal/platform/windows` | ShellExecute, foreground/full-screen Win32 APIs, temporary low-level keyboard/mouse hooks, Task Scheduler and UAC. Non-Windows builds expose unsupported-operation stubs. |
+| `internal/platform/windows` | ShellExecute, COM-threaded Shell icons, foreground/full-screen Win32 APIs, temporary low-level keyboard/mouse hooks, Task Scheduler and UAC. Non-Windows builds expose unsupported-operation stubs. |
 | `internal/update` | HTTPS manifest checks, SemVer comparison, bounded download, SHA-256, safe ZIP extraction, replacement and rollback. |
 | `internal/app` | MyGo windows, keyboard dispatch, settings transactions, cache lifecycle, tray and updater flow. |
 | `assets` | Embedded tray PNG and Windows icon/manifest inputs. |
@@ -34,6 +34,6 @@ The portable file remains primary unless the user config fallback already exists
 
 ## Updates
 
-The update feed is intentionally empty in `internal/meta/meta.go`. The client cannot reach the old AHK release feed. A configured feed must use HTTPS and publish a Go-only ZIP with one root `ahko.exe` asset and SHA-256. The HTTP client uses Go's default transport, including system proxy settings. The updater rejects downgrade, malformed hashes, oversized downloads, unsafe ZIP paths, and duplicate executables. Replacement uses a sibling `.new` file, a backup, a helper process, and a startup confirmation token; failed startup restores and restarts the prior binary.
+The update feed is intentionally empty in `internal/meta/meta.go`. The client cannot reach the old AHK release feed. A configured feed must use HTTPS and publish a Go-only ZIP with one root `ahko.exe` asset and SHA-256. Update requests use `mygo/netproxy.Transport()`, which honors environment overrides and the Windows system proxy, including PAC/WPAD. The updater rejects downgrade, malformed hashes, oversized downloads, unsafe ZIP paths, and duplicate executables. Replacement uses a sibling `.new` file, a backup, a helper process, and a startup confirmation token; failed startup restores and restarts the prior binary.
 
 The manifest checksum protects against transfer corruption, not a compromised release account. The official update URL stays disabled until release ownership and trust requirements are reviewed.

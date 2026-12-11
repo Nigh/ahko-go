@@ -5,30 +5,30 @@ import "testing"
 func TestSelectDisplay(t *testing.T) {
 	displays := []Rect{{-1920, 0, 1920, 1080}, {0, 0, 1280, 720}}
 	cases := []struct {
-		name       string
-		showAt     int
-		primary    int
-		mouse      Point
-		foreground Rect
-		want       int
+		name            string
+		showAt          int
+		primary         int
+		mouse           Point
+		foregroundIndex int
+		want            int
 	}{
-		{"primary", 0, 1, Point{-100, 10}, Rect{}, 1},
-		{"index", 1, 1, Point{5, 5}, Rect{}, 0},
-		{"mouse negative origin", 10, 1, Point{-100, 10}, Rect{}, 0},
-		{"foreground center", 11, 1, Point{-100, 10}, Rect{-1000, 100, 100, 100}, 0},
-		{"invalid foreground fallback mouse", 11, 1, Point{-100, 10}, Rect{}, 0},
-		{"invalid fallback mouse", 99, 1, Point{-10, 10}, Rect{}, 0},
-		{"missing primary fallback", 0, 9, Point{10, 10}, Rect{}, 1},
-		{"primary fallback", 99, 9, Point{5000, 5000}, Rect{}, -1},
+		{"primary", 0, 1, Point{-100, 10}, -1, 1},
+		{"index", 1, 1, Point{5, 5}, -1, 0},
+		{"mouse negative origin", 10, 1, Point{-100, 10}, -1, 0},
+		{"foreground display", 11, 1, Point{-100, 10}, 0, 0},
+		{"invalid foreground fallback mouse", 11, 1, Point{-100, 10}, -1, 0},
+		{"invalid fallback mouse", 99, 1, Point{-10, 10}, -1, 0},
+		{"missing primary fallback", 0, 9, Point{10, 10}, -1, 1},
+		{"primary fallback", 99, 9, Point{5000, 5000}, -1, -1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := SelectDisplay(tc.showAt, displays, tc.primary, tc.mouse, tc.foreground); got != tc.want {
+			if got := SelectDisplay(tc.showAt, displays, tc.primary, tc.mouse, tc.foregroundIndex); got != tc.want {
 				t.Fatalf("SelectDisplay() = %d, want %d", got, tc.want)
 			}
 		})
 	}
-	if got := SelectDisplay(10, nil, 0, Point{}, Rect{}); got != -1 {
+	if got := SelectDisplay(10, nil, 0, Point{}, -1); got != -1 {
 		t.Fatalf("no displays = %d, want -1", got)
 	}
 }

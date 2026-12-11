@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Nigh/ahko-go/internal/launcher"
+	"github.com/Nigh/ahko-go/internal/platform/windows"
 	"github.com/Nigh/ahko-go/internal/scanner"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -134,7 +135,7 @@ func (a *application) iconFor(item scanner.Item) *ui.Signal[*ui.Bitmap] {
 			data, _ = os.ReadFile(custom)
 		}
 		if len(data) == 0 {
-			data, _ = mygo.Shell.FileIcon(path, size)
+			data, _ = windows.FileIcon(path, size)
 		}
 		var bitmap *ui.Bitmap
 		if len(data) > 0 {

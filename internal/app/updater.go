@@ -15,6 +15,7 @@ import (
 	"github.com/Nigh/ahko-go/internal/meta"
 	"github.com/Nigh/ahko-go/internal/update"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/netproxy"
 )
 
 func (a *application) checkUpdates(manual bool) {
@@ -36,7 +37,7 @@ func (a *application) checkUpdates(manual bool) {
 	go func() {
 		defer cancel()
 		defer func() { a.mainWindow.Update(func() { a.updateBusy = false }) }()
-		client := &http.Client{Timeout: 30 * time.Second}
+		client := &http.Client{Transport: netproxy.Transport(), Timeout: 30 * time.Second}
 		result, err := update.Check(ctx, client, meta.UpdateManifestURL, meta.Version, runtime.GOOS, runtime.GOARCH)
 		if err != nil {
 			message := "Update check failed: " + err.Error()
@@ -119,7 +120,7 @@ func (a *application) installUpdate(result update.Result) {
 	}
 	defer os.RemoveAll(folder)
 	archive := filepath.Join(folder, "release.zip")
-	client := &http.Client{Timeout: 5 * time.Minute}
+	client := &http.Client{Transport: netproxy.Transport(), Timeout: 5 * time.Minute}
 	if err := update.Download(ctx, client, result.Asset, archive); err != nil {
 		a.updateFailure("Update download failed: " + err.Error())
 		return
