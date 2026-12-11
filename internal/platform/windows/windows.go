@@ -1,0 +1,459 @@
+//go:build windows
+
+package windows
+
+import (
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"unsafe"
+
+	"github.com/Nigh/ahko-go/internal/launcher"
+)
+
+type InputEvent struct {
+	Key        uint32
+	KeyUp      bool
+	Mouse      bool
+	MouseX     int32
+	MouseY     int32
+	Modifiers  uint32
+	RootWindow uintptr
+}
+
+var (
+	user32   = syscall.NewLazyDLL("user32.dll")
+	shell32  = syscall.NewLazyDLL("shell32.dll")
+	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+)
+
+func proc(dll *syscall.LazyDLL, name string) *syscall.LazyProc { return dll.NewProc(name) }
+
+func Launch(path string, elevated bool) error {
+	verb := "open"
+	if elevated {
+		verb = "runas"
+	}
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	v, _ := syscall.UTF16PtrFromString(verb)
+	work, err := syscall.UTF16PtrFromString(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	info := shellExecuteInfo{Size: uint32(unsafe.Sizeof(shellExecuteInfo{})), Mask: 0x00000040, Verb: v, File: p, Directory: work, Show: 1}
+	r, _, callErr := proc(shell32, "ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
+	if r == 0 {
+		if callErr != syscall.Errno(0) {
+			if strings.EqualFold(filepath.Ext(path), ".ahk") && callErr == syscall.Errno(1155) {
+				return fmt.Errorf("launch %q: no application is associated with .ahk files", path)
+			}
+			return fmt.Errorf("launch %q: %w", path, callErr)
+		}
+		return fmt.Errorf("launch %q failed; check file association", path)
+	}
+	if info.Process != 0 {
+		syscall.CloseHandle(syscall.Handle(info.Process))
+	}
+	return nil
+}
+
+type shellExecuteInfo struct {
+	Size                              uint32
+	Mask                              uint32
+	Owner                             uintptr
+	Verb, File, Parameters, Directory *uint16
+	Show                              int32
+	Instance                          uintptr
+	ID                                uintptr
+	Class                             *uint16
+	ClassKey                          uintptr
+	HotKey                            uint32
+	IconOrMonitor                     uintptr
+	Process                           uintptr
+}
+
+type rect struct{ Left, Top, Right, Bottom int32 }
+type monitorInfo struct {
+	Size          uint32
+	Monitor, Work rect
+	Flags         uint32
+}
+
+func Foreground() (uintptr, launcher.Rect) {
+	hwnd, _, _ := proc(user32, "GetForegroundWindow").Call()
+	var r rect
+	if hwnd == 0 {
+		return 0, launcher.Rect{}
+	}
+	ok, _, _ := proc(user32, "GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&r)))
+	if ok == 0 {
+		return hwnd, launcher.Rect{}
+	}
+	return hwnd, launcher.Rect{X: int(r.Left), Y: int(r.Top), Width: int(r.Right - r.Left), Height: int(r.Bottom - r.Top)}
+}
+
+func IsWindowAt(hwnd uintptr, x, y int32) bool {
+	point := uintptr(uint64(uint32(x)) | uint64(uint32(y))<<32)
+	target, _, _ := proc(user32, "WindowFromPoint").Call(point)
+	if target == 0 {
+		return false
+	}
+	targetRoot, _, _ := proc(user32, "GetAncestor").Call(target, 2)
+	windowRoot, _, _ := proc(user32, "GetAncestor").Call(hwnd, 2)
+	if targetRoot == 0 {
+		targetRoot = target
+	}
+	if windowRoot == 0 {
+		windowRoot = hwnd
+	}
+	return target == hwnd || targetRoot == windowRoot
+}
+
+func IsFullscreen(hwnd uintptr) bool {
+	if hwnd == 0 {
+		return false
+	}
+	visible, _, _ := proc(user32, "IsWindowVisible").Call(hwnd)
+	iconic, _, _ := proc(user32, "IsIconic").Call(hwnd)
+	if visible == 0 || iconic != 0 || shellWindow(hwnd) {
+		return false
+	}
+	var window rect
+	dwm := syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmGetWindowAttribute")
+	hr, _, _ := dwm.Call(hwnd, 9, uintptr(unsafe.Pointer(&window)), unsafe.Sizeof(window))
+	if int32(hr) < 0 {
+		ok, _, _ := proc(user32, "GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&window)))
+		if ok == 0 {
+			return false
+		}
+	}
+	monitor, _, _ := proc(user32, "MonitorFromWindow").Call(hwnd, 2)
+	if monitor == 0 {
+		return false
+	}
+	mi := monitorInfo{Size: uint32(unsafe.Sizeof(monitorInfo{}))}
+	ok, _, _ := proc(user32, "GetMonitorInfoW").Call(monitor, uintptr(unsafe.Pointer(&mi)))
+	bounds := launcher.Rect{X: int(window.Left), Y: int(window.Top), Width: int(window.Right - window.Left), Height: int(window.Bottom - window.Top)}
+	monitorBounds := launcher.Rect{X: int(mi.Monitor.Left), Y: int(mi.Monitor.Top), Width: int(mi.Monitor.Right - mi.Monitor.Left), Height: int(mi.Monitor.Bottom - mi.Monitor.Top)}
+	return ok != 0 && launcher.IsFullscreen(bounds, monitorBounds, true, false, false)
+}
+
+func shellWindow(hwnd uintptr) bool {
+	buf := make([]uint16, 256)
+	n, _, _ := proc(user32, "GetClassNameW").Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return false
+	}
+	name := syscall.UTF16ToString(buf[:n])
+	return name == "Progman" || name == "WorkerW" || name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd" || name == "Shell_Desktop" || name == "#32769"
+}
+
+const (
+	whKeyboardLL  = 13
+	whMouseLL     = 14
+	wmQuit        = 0x0012
+	wmKeyDown     = 0x0100
+	wmKeyUp       = 0x0101
+	wmSysKeyDown  = 0x0104
+	wmSysKeyUp    = 0x0105
+	wmLButtonDown = 0x0201
+	wmRButtonDown = 0x0204
+	wmMButtonDown = 0x0207
+	wmXButtonDown = 0x020B
+)
+
+type point struct{ X, Y int32 }
+type lowLevelKeyboard struct {
+	VK, Scan, Flags, Time uint32
+	Extra                 uintptr
+}
+type lowLevelMouse struct {
+	Point                  point
+	MouseData, Flags, Time uint32
+	Extra                  uintptr
+}
+type message struct {
+	Window         uintptr
+	ID             uint32
+	WParam, LParam uintptr
+	Time           uint32
+	Point          point
+	Private        uint32
+}
+type hookCallback func(uintptr, uintptr, unsafe.Pointer) uintptr
+
+func StartInputHooks(handler func(InputEvent)) (func(), error) {
+	if handler == nil {
+		return nil, errors.New("input hook handler is nil")
+	}
+	events := make(chan InputEvent, 256)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for e := range events {
+			handler(e)
+		}
+	}()
+	ready := make(chan error, 1)
+	var threadID uintptr
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		id, _, _ := proc(kernel32, "GetCurrentThreadId").Call()
+		threadID = id
+		var msg message
+		proc(user32, "PeekMessageW").Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 0)
+		cb := hookCallback(func(code, wp uintptr, lp unsafe.Pointer) uintptr {
+			if int32(code) >= 0 {
+				var e InputEvent
+				switch uint32(wp) {
+				case wmKeyDown, wmSysKeyDown:
+					e.RootWindow = rootForeground()
+					k := (*lowLevelKeyboard)(lp)
+					e.Key = k.VK
+					e.Modifiers = modifierState()
+					select {
+					case events <- e:
+					default:
+					}
+				case wmKeyUp, wmSysKeyUp:
+					e.RootWindow = rootForeground()
+					k := (*lowLevelKeyboard)(lp)
+					e.Key = k.VK
+					e.KeyUp = true
+					e.Modifiers = modifierState()
+					select {
+					case events <- e:
+					default:
+					}
+				case wmLButtonDown, wmRButtonDown, wmMButtonDown, wmXButtonDown:
+					e.RootWindow = rootForeground()
+					e.Mouse = true
+					p := (*lowLevelMouse)(lp)
+					e.MouseX, e.MouseY = p.Point.X, p.Point.Y
+					select {
+					case events <- e:
+					default:
+					}
+				}
+			}
+			r, _, _ := proc(user32, "CallNextHookEx").Call(0, code, wp, uintptr(lp))
+			return r
+		})
+		cbPtr := syscall.NewCallback(cb)
+		keyboard, _, errK := proc(user32, "SetWindowsHookExW").Call(whKeyboardLL, cbPtr, 0, 0)
+		mouse, _, errM := proc(user32, "SetWindowsHookExW").Call(whMouseLL, cbPtr, 0, 0)
+		if keyboard == 0 || mouse == 0 {
+			if keyboard != 0 {
+				proc(user32, "UnhookWindowsHookEx").Call(keyboard)
+			}
+			if mouse != 0 {
+				proc(user32, "UnhookWindowsHookEx").Call(mouse)
+			}
+			if keyboard == 0 {
+				ready <- fmt.Errorf("install keyboard hook: %w", nonzeroError(errK))
+			} else {
+				ready <- fmt.Errorf("install mouse hook: %w", nonzeroError(errM))
+			}
+			close(events)
+			return
+		}
+		ready <- nil
+		for {
+			r, _, _ := proc(user32, "GetMessageW").Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
+			if int32(r) <= 0 || msg.ID == wmQuit {
+				break
+			}
+		}
+		proc(user32, "UnhookWindowsHookEx").Call(keyboard)
+		proc(user32, "UnhookWindowsHookEx").Call(mouse)
+		close(events)
+	}()
+	if err := <-ready; err != nil {
+		<-done
+		return nil, err
+	}
+	var once sync.Once
+	return func() { once.Do(func() { proc(user32, "PostThreadMessageW").Call(threadID, wmQuit, 0, 0); <-done }) }, nil
+}
+func rootForeground() uintptr {
+	hwnd := foregroundHandle()
+	if hwnd == 0 {
+		return 0
+	}
+	root, _, _ := proc(user32, "GetAncestor").Call(hwnd, 2)
+	if root != 0 {
+		return root
+	}
+	return hwnd
+}
+func modifierState() uint32 {
+	var state uint32
+	for _, key := range []struct {
+		vk   uintptr
+		mask uint32
+	}{{0x11, 1}, {0x12, 2}, {0x10, 4}, {0x5b, 8}, {0x5c, 8}} {
+		value, _, _ := proc(user32, "GetAsyncKeyState").Call(key.vk)
+		if uint16(value)&0x8000 != 0 {
+			state |= key.mask
+		}
+	}
+	return state
+}
+func foregroundHandle() uintptr { h, _, _ := proc(user32, "GetForegroundWindow").Call(); return h }
+func nonzeroError(err error) error {
+	if err == syscall.Errno(0) {
+		return errors.New("Windows API returned failure without an error")
+	}
+	return err
+}
+
+type taskXML struct {
+	Enabled     bool   `xml:"Settings>Enabled"`
+	RunLevel    string `xml:"Principals>Principal>RunLevel"`
+	Command     string `xml:"Actions>Exec>Command"`
+	Description string `xml:"RegistrationInfo>Description"`
+}
+
+func StartupStatus(_ string) (enabled, elevated bool, err error) {
+	task, exists, err := readStartupTask()
+	if err != nil || !exists || !ownsStartupTask(task) {
+		return false, false, err
+	}
+	return task.Enabled, strings.EqualFold(task.RunLevel, "HighestAvailable"), nil
+}
+
+func StartupMatches(exe string) (bool, error) {
+	task, exists, err := readStartupTask()
+	if err != nil || !exists || !ownsStartupTask(task) {
+		return false, err
+	}
+	return strings.EqualFold(filepath.Clean(strings.Trim(task.Command, `"`)), filepath.Clean(exe)), nil
+}
+
+func SetStartup(exe string, enabled, elevated bool) error {
+	task, exists, err := readStartupTask()
+	if err != nil {
+		return err
+	}
+	if exists && !ownsStartupTask(task) {
+		return errors.New("startup task \\ahko-go belongs to another program")
+	}
+	if !enabled && !exists {
+		return nil
+	}
+	runElevated := startupTaskNeedsElevation(elevated, exists, task.RunLevel)
+	return taskRun(runElevated, startupTaskArgs(exe, enabled, elevated, exists)...)
+}
+
+func readStartupTask() (taskXML, bool, error) {
+	cmd := exec.Command("schtasks.exe", "/Query", "/TN", `\ahko-go`, "/XML")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	out, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			exists, statErr := startupTaskFileExists(os.Getenv("SystemRoot"))
+			if statErr != nil {
+				return taskXML{}, false, fmt.Errorf("confirm startup task absence: %w", statErr)
+			}
+			if !exists {
+				return taskXML{}, false, nil
+			}
+		}
+		return taskXML{}, false, taskError(err, "query")
+	}
+	xmlData, err := decodeTaskXML(out)
+	if err != nil {
+		return taskXML{}, false, fmt.Errorf("read ahko-go startup task: %w", err)
+	}
+	var task taskXML
+	if err := xml.Unmarshal(xmlData, &task); err != nil {
+		return taskXML{}, false, fmt.Errorf("read ahko-go startup task: %w", err)
+	}
+	return task, true, nil
+}
+
+func startupTaskFileExists(systemRoot string) (bool, error) {
+	if systemRoot == "" {
+		return false, errors.New("SystemRoot is empty")
+	}
+	_, err := os.Stat(filepath.Join(systemRoot, "System32", "Tasks", "ahko-go"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func ownsStartupTask(task taskXML) bool {
+	if strings.EqualFold(strings.TrimSpace(task.Description), "ahko-go") {
+		return true
+	}
+	return strings.EqualFold(filepath.Base(strings.Trim(task.Command, `"`)), "ahko.exe")
+}
+
+func taskRun(elevated bool, args ...string) error {
+	if !elevated {
+		cmd := exec.Command("schtasks.exe", args...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("schtasks %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	executable, err := exec.LookPath("schtasks.exe")
+	if err != nil {
+		return err
+	}
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		quoted[i] = quoteWindowsArg(arg)
+	}
+	file, err := syscall.UTF16PtrFromString(executable)
+	if err != nil {
+		return err
+	}
+	verb, _ := syscall.UTF16PtrFromString("runas")
+	parameters, err := syscall.UTF16PtrFromString(strings.Join(quoted, " "))
+	if err != nil {
+		return err
+	}
+	info := shellExecuteInfo{
+		Size: uint32(unsafe.Sizeof(shellExecuteInfo{})), Mask: 0x00000040,
+		Verb: verb, File: file, Parameters: parameters, Show: 0,
+	}
+	ok, _, callErr := proc(shell32, "ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
+	if ok == 0 {
+		return fmt.Errorf("UAC elevation for startup task failed: %w", nonzeroError(callErr))
+	}
+	if info.Process == 0 {
+		return errors.New("UAC startup task process handle is missing")
+	}
+	defer syscall.CloseHandle(syscall.Handle(info.Process))
+	if _, err := syscall.WaitForSingleObject(syscall.Handle(info.Process), syscall.INFINITE); err != nil {
+		return err
+	}
+	var code uint32
+	if err := syscall.GetExitCodeProcess(syscall.Handle(info.Process), &code); err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("schtasks exited with code %d", code)
+	}
+	return nil
+}
+
+func taskError(err error, action string) error {
+	return fmt.Errorf("schtasks %s ahko-go task: %w", action, err)
+}

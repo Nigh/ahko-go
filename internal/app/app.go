@@ -1,0 +1,708 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"github.com/Nigh/ahko-go/internal/config"
+	"github.com/Nigh/ahko-go/internal/launcher"
+	"github.com/Nigh/ahko-go/internal/meta"
+	"github.com/Nigh/ahko-go/internal/platform/windows"
+	"github.com/Nigh/ahko-go/internal/scanner"
+	"github.com/Nigh/ahko-go/internal/update"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"io/fs"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const (
+	cardWidth   = 128
+	cardHeight  = 104
+	stepX       = 136
+	stepY       = 116
+	gridX       = 18
+	gridY       = 78
+	titleHeight = 38
+	vkEscape    = 0x1b
+	vkBacktick  = 0xc0
+)
+
+type application struct {
+	configMu            sync.Mutex
+	cfg                 config.Config
+	configPath          string
+	exePath             string
+	rootItems           []scanner.Item
+	state               launcher.State
+	keyEdges            launcher.KeyEdges
+	mainWindow          *mygo.Window
+	settingsWindow      *mygo.Window
+	tray                *mygo.Tray
+	menu                *mygo.Menu
+	hotkeyAccel         string
+	hotkeySpec          config.Hotkey
+	hookStop            func()
+	reloadID            uint64
+	quitting            bool
+	firstRun            bool
+	configErr           error
+	startupReady        bool
+	startupOn           bool
+	startupAdmin        bool
+	visualScale         *ui.Signal[float64]
+	visibleItems        *ui.Signal[[]scanner.Item]
+	title               *ui.Signal[string]
+	status              *ui.Signal[string]
+	watchDraft          *ui.Signal[string]
+	shortcutDraft       *ui.Signal[ui.KeyShortcut]
+	showAtDraft         *ui.Signal[string]
+	fullscreenDraft     *ui.Signal[bool]
+	autoStartDraft      *ui.Signal[bool]
+	autoStartAdminDraft *ui.Signal[bool]
+	autoUpdateDraft     *ui.Signal[bool]
+	scaleDraft          *ui.Signal[string]
+	opacityDraft        *ui.Signal[string]
+	saving              *ui.Signal[bool]
+	iconSignals         map[string]*ui.Signal[*ui.Bitmap]
+	iconLoading         map[string]bool
+}
+
+func Run() error {
+	a := newApplication()
+	mygo.App.OnSecondInstance(func([]string, string) { a.showLauncher() })
+	mygo.App.OnWindowAllClosed(func() {})
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.cleanup() })
+	mygo.App.WhenReady(a.start)
+	return mygo.App.Run()
+}
+
+func newApplication() *application {
+	return &application{
+		cfg:                 config.Defaults(),
+		visualScale:         ui.NewSignal(1.0),
+		visibleItems:        ui.NewSignalFunc[[]scanner.Item](nil, nil),
+		title:               ui.NewSignal(meta.Name),
+		status:              ui.NewSignal(""),
+		watchDraft:          ui.NewSignal(""),
+		shortcutDraft:       ui.NewSignal(ui.KeyShortcut{}),
+		showAtDraft:         ui.NewSignal("10 — Mouse display"),
+		fullscreenDraft:     ui.NewSignal(false),
+		autoStartDraft:      ui.NewSignal(false),
+		autoStartAdminDraft: ui.NewSignal(false),
+		autoUpdateDraft:     ui.NewSignal(false),
+		scaleDraft:          ui.NewSignal("1"),
+		opacityDraft:        ui.NewSignal("86"),
+		saving:              ui.NewSignal(false),
+		iconSignals:         make(map[string]*ui.Signal[*ui.Bitmap]),
+		iconLoading:         make(map[string]bool),
+	}
+}
+
+func (a *application) start() {
+	a.exePath, _ = os.Executable()
+	path, err := resolveConfigPath()
+	if err != nil {
+		a.status.Set("Cannot choose configuration folder: " + err.Error())
+	} else {
+		a.configPath = path
+		loaded, err := config.Load(path)
+		switch {
+		case err == nil:
+			a.cfg = loaded
+		case errors.Is(err, fs.ErrNotExist):
+			a.firstRun = true
+		case err != nil:
+			a.configErr = err
+			a.firstRun = true
+			a.status.Set("Configuration could not be read: " + err.Error())
+		}
+	}
+	if a.cfg.AutoStartAdmin && !a.cfg.AutoStart {
+		a.cfg.AutoStartAdmin = false
+	}
+	a.mainWindow = mygo.NewWindow(mygo.WindowOptions{
+		Title: meta.Name, Width: launcher.LauncherBaseWidth, Height: launcher.LauncherBaseHeight,
+		Hidden: true, Frameless: true, Transparent: true, AlwaysOnTop: true,
+		SkipTaskbar: true, DisableFocus: true, DisableShadow: true, DisableResize: true,
+		Content: ui.View(a.launcherView),
+	})
+	a.mainWindow.OnClose(func(e *mygo.CloseEvent) {
+		if a.quitting {
+			return
+		}
+		e.PreventDefault()
+		a.hideLauncher()
+	})
+	a.settingsWindow = mygo.NewWindow(mygo.WindowOptions{
+		Title: "ahko Settings", Width: 650, Height: 760, MinWidth: 570, MinHeight: 650,
+		Hidden: true, Content: ui.View(a.settingsView),
+	})
+	a.settingsWindow.OnClose(func(e *mygo.CloseEvent) {
+		if a.quitting {
+			return
+		}
+		e.PreventDefault()
+		a.settingsWindow.Hide()
+	})
+	a.registerCurrentHotkey()
+	a.createTray()
+	mygo.Screen.OnDisplaysChanged(a.displaysChanged)
+	a.loadStartupStatus()
+	a.reload(true)
+	if token := update.ConfirmationToken(); token != "" {
+		a.mainWindow.Update(func() {
+			if err := update.ConfirmReplacement(token); err != nil {
+				a.status.Set("Update rollback file could not be removed: " + err.Error())
+			}
+		})
+	}
+}
+
+func (a *application) cleanup() {
+	if a.hookStop != nil {
+		a.hookStop()
+		a.hookStop = nil
+	}
+	if a.tray != nil {
+		a.tray.Destroy()
+		a.tray = nil
+	}
+}
+
+func (a *application) writeConfigAt(path string, next config.Config) (string, error) {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+	return saveConfigAt(path, next)
+}
+
+func (a *application) registerCurrentHotkey() error {
+	accel, spec, err := acceleratorFromAHK(a.cfg.Hotkey)
+	if err != nil {
+		return err
+	}
+	if a.hotkeyAccel == accel {
+		return nil
+	}
+	if err := mygo.GlobalShortcut.Register(accel, a.onHotkey); err != nil {
+		return err
+	}
+	if a.hotkeyAccel != "" {
+		mygo.GlobalShortcut.Unregister(a.hotkeyAccel)
+	}
+	a.hotkeyAccel, a.hotkeySpec = accel, spec
+	return nil
+}
+
+func acceleratorFromAHK(raw string) (string, config.Hotkey, error) {
+	spec, err := config.ParseHotkey(raw)
+	if err != nil {
+		return "", config.Hotkey{}, err
+	}
+	mods := strings.Split(spec.Modifiers, "+")
+	for i, mod := range mods {
+		if mod == "Win" {
+			mods[i] = "Super"
+		}
+	}
+	prefix := strings.Join(mods, "+")
+	if prefix != "" {
+		prefix += "+"
+	}
+	return prefix + spec.Key, spec, nil
+}
+
+func ahkFromAccelerator(accel string) (string, error) {
+	parts := strings.Split(accel, "+")
+	if len(parts) == 0 {
+		return "", errors.New("empty shortcut")
+	}
+	var modifiers strings.Builder
+	for _, part := range parts[:len(parts)-1] {
+		switch part {
+		case "Ctrl":
+			modifiers.WriteByte('^')
+		case "Alt":
+			modifiers.WriteByte('!')
+		case "Shift":
+			modifiers.WriteByte('+')
+		case "Super":
+			modifiers.WriteByte('#')
+		default:
+			return "", fmt.Errorf("unsupported shortcut modifier %q", part)
+		}
+	}
+	key := parts[len(parts)-1]
+	spec, err := config.ParseHotkey(modifiers.String() + key)
+	if err != nil {
+		return "", err
+	}
+	return spec.AHK(), nil
+}
+
+func (a *application) onHotkey() {
+	if a.state.Visible {
+		a.hideLauncher()
+		return
+	}
+	a.showLauncher()
+}
+
+func (a *application) reload(initial bool) {
+	if !initial {
+		a.loadStartupStatus()
+	}
+	if a.configPath == "" {
+		if initial {
+			a.showSettings()
+		}
+		return
+	}
+	a.reloadID++
+	id, path := a.reloadID, a.configPath
+	go func() {
+		cfg, err := config.Load(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			cfg, err = config.Defaults(), nil
+		}
+		if err != nil {
+			a.mainWindow.Update(func() {
+				if id == a.reloadID {
+					a.status.Set("Configuration could not be read: " + err.Error())
+					a.showSettings()
+				}
+			})
+			return
+		}
+		if cfg.AutoStartAdmin && !cfg.AutoStart {
+			cfg.AutoStartAdmin = false
+		}
+		var items []scanner.Item
+		var scanErr error
+		if cfg.WatchFolder == "" {
+			scanErr = errors.New("Watch Folder is not configured")
+		} else {
+			items, scanErr = scanner.Scan(cfg.WatchFolder)
+		}
+		a.mainWindow.Update(func() {
+			if id != a.reloadID {
+				return
+			}
+			oldCfg, oldAccel, oldSpec := a.cfg, a.hotkeyAccel, a.hotkeySpec
+			a.cfg = cfg
+			if err := a.registerCurrentHotkey(); err != nil {
+				a.cfg, a.hotkeyAccel, a.hotkeySpec = oldCfg, oldAccel, oldSpec
+				a.status.Set("Global shortcut could not be registered: " + err.Error())
+				if initial {
+					a.showSettings()
+				}
+				return
+			}
+			a.rootItems = items
+			a.state.Category = -1
+			a.refreshPage()
+			a.iconSignals = make(map[string]*ui.Signal[*ui.Bitmap])
+			a.iconLoading = make(map[string]bool)
+			if scanErr != nil {
+				a.status.Set(scanErr.Error())
+				if initial || cfg.WatchFolder != "" {
+					a.showSettings()
+				}
+			} else {
+				a.status.Set("")
+				if initial && a.firstRun {
+					a.status.Set("Choose a Watch Folder to finish setup.")
+					a.showSettings()
+				}
+			}
+			if a.state.Visible {
+				a.updateInputRegion()
+			}
+			if cfg.AutoUpdate {
+				a.checkUpdates(false)
+			}
+		})
+	}()
+}
+
+func (a *application) refreshPage() {
+	if a.state.Category < 0 {
+		a.title.Set(meta.Name)
+		a.visibleItems.Set(a.rootItems)
+		return
+	}
+	if a.state.Category >= len(a.rootItems) {
+		a.state.Category = -1
+		a.title.Set(meta.Name)
+		a.visibleItems.Set(a.rootItems)
+		return
+	}
+	category := a.rootItems[a.state.Category]
+	a.title.Set(category.Name)
+	a.visibleItems.Set(category.Children)
+}
+
+func (a *application) showLauncher() {
+	if a.mainWindow == nil {
+		return
+	}
+	hwnd, foreground := windows.Foreground()
+	if !a.cfg.Fullscreen && windows.IsFullscreen(hwnd) {
+		return
+	}
+	a.state.Show()
+	a.keyEdges = launcher.KeyEdges{}
+	a.refreshPage()
+	if !a.positionLauncher(foreground) {
+		a.hideLauncher()
+		return
+	}
+	a.mainWindow.ShowInactive()
+	a.updateInputRegion()
+	a.startHooks()
+}
+
+func (a *application) hideLauncher() {
+	if a.state.Visible {
+		a.state.Escape()
+	}
+	if a.mainWindow != nil {
+		a.mainWindow.Hide()
+	}
+	if a.hookStop != nil {
+		a.hookStop()
+		a.hookStop = nil
+	}
+	a.keyEdges = launcher.KeyEdges{}
+}
+
+func (a *application) positionLauncher(foreground launcher.Rect) bool {
+	displays := mygo.Screen.Displays()
+	if len(displays) == 0 {
+		a.status.Set("No display is available.")
+		return false
+	}
+	rects := make([]launcher.Rect, len(displays))
+	primary := -1
+	for i, d := range displays {
+		area := d.WorkArea
+		if area.Width <= 0 || area.Height <= 0 {
+			area = d.Bounds
+		}
+		rects[i] = launcher.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: area.Height}
+		if d.Primary {
+			primary = i
+		}
+	}
+	cursor := mygo.Screen.CursorScreenPoint()
+	mouse := launcher.Point{X: cursor.X, Y: cursor.Y}
+	index := launcher.SelectDisplay(a.cfg.ShowAt, rects, primary, mouse, foreground)
+	if index < 0 {
+		a.status.Set("No usable display is available.")
+		return false
+	}
+	d := displays[index]
+	area := d.WorkArea
+	if area.Width <= 0 || area.Height <= 0 {
+		area = d.Bounds
+	}
+	scale := launcher.LauncherScale(launcher.Rect{Width: area.Width, Height: area.Height}, a.cfg.Scale)
+	width := int(float64(launcher.LauncherBaseWidth) * scale)
+	height := int(float64(launcher.LauncherBaseHeight) * scale)
+	x := area.X + (area.Width-width)/2
+	y := area.Y + (area.Height-height)/2
+	a.visualScale.Set(scale)
+	a.mainWindow.SetSize(width, height)
+	a.mainWindow.SetPosition(x, y)
+	return true
+}
+
+func (a *application) displaysChanged() {
+	if a.mainWindow == nil {
+		return
+	}
+	a.iconSignals = make(map[string]*ui.Signal[*ui.Bitmap])
+	a.iconLoading = make(map[string]bool)
+	if a.state.Visible {
+		_, foreground := windows.Foreground()
+		if !a.positionLauncher(foreground) {
+			a.hideLauncher()
+			return
+		}
+		a.updateInputRegion()
+	}
+}
+
+func (a *application) startHooks() {
+	if a.hookStop != nil {
+		return
+	}
+	stop, err := windows.StartInputHooks(func(event windows.InputEvent) {
+		a.mainWindow.Update(func() { a.handleInput(event) })
+	})
+	if err != nil {
+		a.status.Set("Keyboard navigation is unavailable: " + err.Error())
+		return
+	}
+	a.hookStop = stop
+}
+
+func (a *application) handleInput(event windows.InputEvent) {
+	if !a.state.Visible {
+		return
+	}
+	if event.Mouse {
+		if !windows.IsWindowAt(a.mainWindow.NativeHandle(), event.MouseX, event.MouseY) {
+			a.hideLauncher()
+		}
+		return
+	}
+	keyID := fmt.Sprint(event.Key)
+	if event.KeyUp {
+		a.keyEdges.Release(keyID)
+		return
+	}
+	if isModifierKey(event.Key) || !a.keyEdges.Down(keyID) {
+		return
+	}
+	if a.matchesHotkey(event.Key, event.Modifiers) {
+		return
+	}
+	switch event.Key {
+	case vkEscape:
+		a.hideLauncher()
+		return
+	case vkBacktick:
+		a.state.Back()
+		if !a.state.Visible {
+			a.hideLauncher()
+		} else {
+			a.refreshPage()
+			a.updateInputRegion()
+		}
+		return
+	}
+	key := keyName(event.Key)
+	for _, item := range a.visibleItems.Peek() {
+		if item.Key == key {
+			a.activate(item)
+			return
+		}
+	}
+	a.hideLauncher()
+}
+
+func (a *application) matchesHotkey(key, modifiers uint32) bool {
+	if !strings.EqualFold(keyName(key), a.hotkeySpec.Key) {
+		return false
+	}
+	var want uint32
+	for _, mod := range strings.Split(a.hotkeySpec.Modifiers, "+") {
+		switch mod {
+		case "Ctrl":
+			want |= 1
+		case "Alt":
+			want |= 2
+		case "Shift":
+			want |= 4
+		case "Win":
+			want |= 8
+		}
+	}
+	return want == modifiers
+}
+
+func isModifierKey(key uint32) bool {
+	switch key {
+	case 0x10, 0x11, 0x12, 0x5b, 0x5c, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5:
+		return true
+	default:
+		return false
+	}
+}
+
+func keyName(key uint32) string {
+	switch {
+	case key >= 'A' && key <= 'Z':
+		return strings.ToLower(string(rune(key)))
+	case key >= '0' && key <= '9':
+		return string(rune(key))
+	case key == vkBacktick:
+		return "`"
+	default:
+		return ""
+	}
+}
+
+func (a *application) activate(item scanner.Item) {
+	if a.state.Category < 0 && item.Directory {
+		for i := range a.rootItems {
+			if a.rootItems[i].Path == item.Path {
+				a.state.Enter(i)
+				a.refreshPage()
+				a.updateInputRegion()
+				return
+			}
+		}
+	}
+	a.hideLauncher()
+	path, name := item.Path, item.Name
+	go func() {
+		if err := windows.Launch(path, false); err != nil {
+			a.mainWindow.Update(func() { a.showLaunchError(name, err) })
+		}
+	}()
+}
+
+func (a *application) showLaunchError(name string, err error) {
+	_, _ = mygo.Dialog.Message(mygo.MessageOptions{
+		Type: mygo.MessageError, Title: "Cannot open " + name,
+		Message: err.Error(), Buttons: []string{"OK"},
+	})
+}
+
+func (a *application) loadStartupStatus() {
+	path := a.exePath
+	go func() {
+		enabled, elevated, err := windows.StartupStatus(path)
+		a.mainWindow.Update(func() {
+			a.startupReady = true
+			a.startupOn, a.startupAdmin = enabled, elevated
+			if a.settingsWindow != nil && a.settingsWindow.IsVisible() {
+				a.autoStartDraft.Set(enabled)
+				a.autoStartAdminDraft.Set(elevated)
+			}
+			if err != nil {
+				a.status.Set("Startup task status: " + err.Error())
+			}
+		})
+	}()
+}
+
+func (a *application) saveSettings() {
+	if a.saving.Peek() {
+		return
+	}
+	watchFolder := strings.TrimSpace(a.watchDraft.Get())
+	if watchFolder == "" {
+		a.status.Set("Choose an existing Watch Folder.")
+		return
+	}
+	rawHotkey, err := ahkFromAccelerator(a.shortcutDraft.Get().Accelerator())
+	if err != nil {
+		a.status.Set("Record a shortcut using A–Z, 0–9, or F1–F12.")
+		return
+	}
+	hotkey, _, err := acceleratorFromAHK(rawHotkey)
+	if err != nil {
+		a.status.Set(err.Error())
+		return
+	}
+	showAt, err := parseShowAt(a.showAtDraft.Get())
+	if err != nil {
+		a.status.Set(err.Error())
+		return
+	}
+	scale, err := strconv.ParseFloat(strings.TrimSpace(a.scaleDraft.Get()), 64)
+	if err != nil || math.IsNaN(scale) || math.IsInf(scale, 0) || scale < 0.5 || scale > 2 {
+		a.status.Set("Scale must be between 0.5 and 2.")
+		return
+	}
+	opacity, err := strconv.Atoi(strings.TrimSpace(a.opacityDraft.Get()))
+	if err != nil || opacity < 1 || opacity > 100 {
+		a.status.Set("Opacity must be between 1 and 100.")
+		return
+	}
+	next := a.cfg
+	next.WatchFolder = watchFolder
+	next.Hotkey = rawHotkey
+	next.ShowAt = showAt
+	next.Fullscreen = a.fullscreenDraft.Get()
+	next.AutoStart = a.autoStartDraft.Get()
+	next.AutoStartAdmin = next.AutoStart && a.autoStartAdminDraft.Get()
+	next.AutoUpdate = a.autoUpdateDraft.Get()
+	next.Scale = scale
+	next.Opacity = uint8(opacity)
+	if err := a.applySettings(next, hotkey); err != nil {
+		a.status.Set(err.Error())
+	}
+}
+
+func parseShowAt(value string) (int, error) {
+	value = strings.TrimSpace(value)
+	if i := strings.Index(value, " — "); i >= 0 {
+		value = value[:i]
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 0 || n > 11 {
+		return 0, errors.New("Choose a display option from 0 to 11.")
+	}
+	return n, nil
+}
+
+func (a *application) openSettings() {
+	a.hideLauncher()
+	a.beginSettings()
+	a.settingsWindow.Show()
+}
+
+func (a *application) showSettings() {
+	if a.settingsWindow == nil {
+		return
+	}
+	a.beginSettings()
+	a.settingsWindow.Show()
+}
+
+func (a *application) beginSettings() {
+	a.watchDraft.Set(a.cfg.WatchFolder)
+	accel, _, err := acceleratorFromAHK(a.cfg.Hotkey)
+	if err == nil {
+		shortcut, parseErr := ui.ParseKeyShortcut(accel)
+		if parseErr == nil {
+			a.shortcutDraft.Set(shortcut)
+		}
+	}
+	a.showAtDraft.Set(showAtLabel(a.cfg.ShowAt))
+	a.fullscreenDraft.Set(a.cfg.Fullscreen)
+	a.autoStartDraft.Set(a.cfg.AutoStart)
+	a.autoStartAdminDraft.Set(a.cfg.AutoStartAdmin)
+	a.autoUpdateDraft.Set(a.cfg.AutoUpdate)
+	a.scaleDraft.Set(strconv.FormatFloat(a.cfg.Scale, 'f', -1, 64))
+	a.opacityDraft.Set(strconv.Itoa(int(a.cfg.Opacity)))
+	if a.configErr != nil {
+		a.status.Set("Configuration could not be read: " + a.configErr.Error())
+	}
+}
+
+func showAtLabel(value int) string {
+	if value == 0 {
+		return "0 — Primary display"
+	}
+	if value >= 1 && value <= 9 {
+		return fmt.Sprintf("%d — Display %d", value, value)
+	}
+	if value == 10 {
+		return "10 — Mouse display"
+	}
+	if value == 11 {
+		return "11 — Foreground display"
+	}
+	return "10 — Mouse display"
+}
+
+func (a *application) cancelSettings() {
+	a.beginSettings()
+	a.status.Set("")
+	if a.settingsWindow != nil {
+		a.settingsWindow.Hide()
+	}
+}
+
+func (a *application) reloadTray() { a.reload(false) }
+
+func (a *application) exit() { mygo.App.Quit() }

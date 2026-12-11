@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+  windows-amd64:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build
+        shell: pwsh
+        run: ./scripts/build.ps1 -Version $env:GITHUB_REF_NAME -Commit $env:GITHUB_SHA
+      - name: Package and hash
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/ahko.exe -DestinationPath dist/ahko-windows-amd64.zip -Force
+          $hash = (Get-FileHash dist/ahko-windows-amd64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  ahko-windows-amd64.zip" | Set-Content -Encoding utf8 dist/SHA256SUMS
+          $version = $env:GITHUB_REF_NAME.TrimStart([char[]]@('v', 'V'))
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/ahko-windows-amd64.zip"
+          $manifest = @{
+            version = $version
+            changelog = ""
+            assets = @(@{ goos = "windows"; goarch = "amd64"; url = $url; sha256 = $hash })
+          } | ConvertTo-Json -Depth 5
+          [System.IO.File]::WriteAllText("$PWD/dist/update.json", $manifest, [System.Text.UTF8Encoding]::new($false))
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME dist/ahko-windows-amd64.zip dist/SHA256SUMS dist/update.json --generate-notes

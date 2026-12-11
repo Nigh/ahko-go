@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Recurse -Filter *.go | ForEach-Object { $_.FullName }
+          $unformatted = & gofmt -l $files
+          if ($unformatted) {
+            $unformatted | Write-Error
+            exit 1
+          }
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      - name: Cross-compile Windows amd64
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: 0
+          GOOS: windows
+          GOARCH: amd64
+        run: mkdir -p dist && go build -trimpath -buildvcs=false -ldflags "-s -w -H windowsgui" -o dist/ahko.exe ./cmd/ahko
+      - name: Build resource-embedded Windows EXE
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build.ps1 -Version 0.1.0-ci -Commit 0123456789abcdef0123456789abcdef01234567

@@ -1,0 +1,30 @@
+{
+  "FixedFileInfo": {
+    "FileVersion": { "Major": 0, "Minor": 0, "Patch": 0, "Build": 0 },
+    "ProductVersion": { "Major": 0, "Minor": 0, "Patch": 0, "Build": 0 },
+    "FileFlagsMask": "3f",
+    "FileFlags": "00",
+    "FileOS": "040004",
+    "FileType": "01",
+    "FileSubType": "00"
+  },
+  "StringFileInfo": {
+    "Comments": "",
+    "CompanyName": "Nigh",
+    "FileDescription": "Keyboard shortcut launcher",
+    "FileVersion": "",
+    "InternalName": "ahko",
+    "LegalCopyright": "Copyright (c) Nigh",
+    "LegalTrademarks": "",
+    "OriginalFilename": "ahko.exe",
+    "PrivateBuild": "",
+    "ProductName": "ahko",
+    "ProductVersion": "",
+    "SpecialBuild": ""
+  },
+  "VarFileInfo": {
+    "Translation": { "LangID": "0409", "CharsetID": "04B0" }
+  },
+  "IconPath": "assets/icon.ico",
+  "ManifestPath": "assets/ahko.manifest"
+}
