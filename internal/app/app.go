@@ -50,9 +50,11 @@ type application struct {
 	quitting            bool
 	firstRun            bool
 	configErr           error
-	startupReady        bool
+	startupReady        *ui.Signal[bool]
+	startupLoadID       uint64
 	startupOn           bool
 	startupAdmin        bool
+	updateBusy          bool
 	visualScale         *ui.Signal[float64]
 	visibleItems        *ui.Signal[[]scanner.Item]
 	title               *ui.Signal[string]
@@ -94,6 +96,7 @@ func newApplication() *application {
 		fullscreenDraft:     ui.NewSignal(false),
 		autoStartDraft:      ui.NewSignal(false),
 		autoStartAdminDraft: ui.NewSignal(false),
+		startupReady:        ui.NewSignal(false),
 		autoUpdateDraft:     ui.NewSignal(false),
 		scaleDraft:          ui.NewSignal("1"),
 		opacityDraft:        ui.NewSignal("86"),
@@ -389,11 +392,11 @@ func (a *application) positionLauncher(foreground launcher.Rect) bool {
 	rects := make([]launcher.Rect, len(displays))
 	primary := -1
 	for i, d := range displays {
-		area := d.WorkArea
-		if area.Width <= 0 || area.Height <= 0 {
-			area = d.Bounds
+		bounds := d.Bounds
+		if bounds.Width <= 0 || bounds.Height <= 0 {
+			bounds = d.WorkArea
 		}
-		rects[i] = launcher.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: area.Height}
+		rects[i] = launcher.Rect{X: bounds.X, Y: bounds.Y, Width: bounds.Width, Height: bounds.Height}
 		if d.Primary {
 			primary = i
 		}
@@ -531,6 +534,8 @@ func keyName(key uint32) string {
 		return strings.ToLower(string(rune(key)))
 	case key >= '0' && key <= '9':
 		return string(rune(key))
+	case key >= 0x70 && key <= 0x7b:
+		return fmt.Sprintf("F%d", key-0x6f)
 	case key == vkBacktick:
 		return "`"
 	default:
@@ -566,18 +571,27 @@ func (a *application) showLaunchError(name string, err error) {
 }
 
 func (a *application) loadStartupStatus() {
-	path := a.exePath
+	if a.saving.Peek() {
+		return
+	}
+	a.startupLoadID++
+	id, path := a.startupLoadID, a.exePath
+	a.startupReady.Set(false)
 	go func() {
 		enabled, elevated, err := windows.StartupStatus(path)
 		a.mainWindow.Update(func() {
-			a.startupReady = true
-			a.startupOn, a.startupAdmin = enabled, elevated
-			if a.settingsWindow != nil && a.settingsWindow.IsVisible() {
-				a.autoStartDraft.Set(enabled)
-				a.autoStartAdminDraft.Set(elevated)
+			if id != a.startupLoadID {
+				return
 			}
 			if err != nil {
 				a.status.Set("Startup task status: " + err.Error())
+				return
+			}
+			a.startupOn, a.startupAdmin = enabled, elevated
+			a.startupReady.Set(true)
+			if a.settingsWindow != nil && a.settingsWindow.IsVisible() {
+				a.autoStartDraft.Set(enabled)
+				a.autoStartAdminDraft.Set(elevated)
 			}
 		})
 	}()
@@ -648,6 +662,7 @@ func (a *application) openSettings() {
 	a.hideLauncher()
 	a.beginSettings()
 	a.settingsWindow.Show()
+	a.loadStartupStatus()
 }
 
 func (a *application) showSettings() {
@@ -656,8 +671,8 @@ func (a *application) showSettings() {
 	}
 	a.beginSettings()
 	a.settingsWindow.Show()
+	a.loadStartupStatus()
 }
-
 func (a *application) beginSettings() {
 	a.watchDraft.Set(a.cfg.WatchFolder)
 	accel, _, err := acceleratorFromAHK(a.cfg.Hotkey)
@@ -671,6 +686,10 @@ func (a *application) beginSettings() {
 	a.fullscreenDraft.Set(a.cfg.Fullscreen)
 	a.autoStartDraft.Set(a.cfg.AutoStart)
 	a.autoStartAdminDraft.Set(a.cfg.AutoStartAdmin)
+	if a.startupReady.Get() {
+		a.autoStartDraft.Set(a.startupOn)
+		a.autoStartAdminDraft.Set(a.startupAdmin)
+	}
 	a.autoUpdateDraft.Set(a.cfg.AutoUpdate)
 	a.scaleDraft.Set(strconv.FormatFloat(a.cfg.Scale, 'f', -1, 64))
 	a.opacityDraft.Set(strconv.Itoa(int(a.cfg.Opacity)))

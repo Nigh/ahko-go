@@ -29,9 +29,13 @@ func (a *application) settingsView() {
 
 		ui.Select(a.showAtDraft, showAtOptions()).Label("Show on display")
 		ui.Checkbox(a.fullscreenDraft, "Allow launch during full screen")
-		ui.Checkbox(a.autoStartDraft, "Start with Windows")
+		ui.Checkbox(a.autoStartDraft, "Start with Windows").Disabled(func() bool {
+			return a.saving.Get() || !a.startupReady.Get()
+		})
 		ui.Show(func() bool { return a.autoStartDraft.Get() }, func() {
-			ui.Checkbox(a.autoStartAdminDraft, "Run startup task as administrator")
+			ui.Checkbox(a.autoStartAdminDraft, "Run startup task as administrator").Disabled(func() bool {
+				return a.saving.Get() || !a.startupReady.Get()
+			})
 		})
 		ui.Checkbox(a.autoUpdateDraft, "Check for updates automatically").Disabled(func() bool { return meta.UpdateManifestURL == "" })
 		ui.Show(func() bool { return meta.UpdateManifestURL == "" }, func() {

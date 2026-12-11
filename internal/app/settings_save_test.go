@@ -54,3 +54,23 @@ func TestSaveConfigDoesNotOverwriteNewFallback(t *testing.T) {
 		t.Fatalf("fallback = %q, want %q", got, existing)
 	}
 }
+func TestBeginSettingsUsesStartupTaskState(t *testing.T) {
+	a := newApplication()
+	a.cfg.AutoStart = false
+	a.cfg.AutoStartAdmin = false
+	a.startupOn = true
+	a.startupAdmin = true
+	a.startupReady.Set(true)
+	a.beginSettings()
+	if !a.autoStartDraft.Get() || !a.autoStartAdminDraft.Get() {
+		t.Fatal("settings ignored current startup task state")
+	}
+
+	a.startupReady.Set(false)
+	a.cfg.AutoStart = true
+	a.cfg.AutoStartAdmin = true
+	a.beginSettings()
+	if !a.autoStartDraft.Get() || !a.autoStartAdminDraft.Get() {
+		t.Fatal("settings ignored saved values while startup task state was unavailable")
+	}
+}

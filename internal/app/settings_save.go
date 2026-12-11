@@ -75,7 +75,8 @@ func (a *application) applySettings(next config.Config, newAccel string) error {
 			a.cfg, a.configPath = next, path
 			a.configMu.Unlock()
 			a.hotkeyAccel, a.hotkeySpec = newAccel, spec
-			a.startupOn, a.startupAdmin, a.startupReady = next.AutoStart, next.AutoStartAdmin, true
+			a.startupOn, a.startupAdmin = next.AutoStart, next.AutoStartAdmin
+			a.startupReady.Set(true)
 			a.firstRun, a.configErr = false, nil
 			a.saving.Set(false)
 			a.status.Set("Settings saved.")

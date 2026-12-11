@@ -3,6 +3,7 @@
 package windows
 
 import (
+	"encoding/xml"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,5 +28,20 @@ func TestStartupTaskFileExists(t *testing.T) {
 	}
 	if _, err := startupTaskFileExists(""); err == nil {
 		t.Fatal("empty SystemRoot accepted")
+	}
+}
+
+func TestStartupTaskXMLOwnership(t *testing.T) {
+	var task taskXML
+	data := `<Task><Actions><Exec><Command>C:\Program Files\ahko.exe</Command><Arguments>--ahko-startup-task</Arguments></Exec></Actions></Task>`
+	if err := xml.Unmarshal([]byte(data), &task); err != nil {
+		t.Fatal(err)
+	}
+	if !ownsStartupTask(task) {
+		t.Fatalf("did not recognize ahko task XML: %+v", task)
+	}
+	task.Arguments = ""
+	if ownsStartupTask(task) {
+		t.Fatalf("accepted task without ownership marker: %+v", task)
 	}
 }

@@ -136,6 +136,25 @@ func TestLoadRejectsMalformedConfig(t *testing.T) {
 		})
 	}
 }
+func TestMalformedConfigCanBeRepaired(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "setting.ini")
+	if err := os.WriteFile(path, []byte("[hotkey]\nfullscreen=maybe\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("malformed configuration was accepted")
+	}
+	if err := Save(path, Defaults()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("repaired configuration could not be loaded: %v", err)
+	}
+	if got.Hotkey != "!q" {
+		t.Fatalf("repaired hotkey = %q, want !q", got.Hotkey)
+	}
+}
 
 func TestParseHotkey(t *testing.T) {
 	for input, want := range map[string]string{

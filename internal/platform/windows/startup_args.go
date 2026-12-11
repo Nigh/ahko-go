@@ -1,6 +1,7 @@
 package windows
 
 import "strings"
+const startupTaskMarker = "--ahko-startup-task"
 
 func quoteWindowsArg(value string) string {
 	if value != "" && !strings.ContainsAny(value, " \t\"") {
@@ -37,7 +38,7 @@ func startupTaskArgs(exe string, enabled, elevated, exists bool) []string {
 	if !enabled {
 		return []string{"/Delete", "/TN", `\ahko-go`, "/F"}
 	}
-	args := []string{"/Create", "/TN", `\ahko-go`, "/TR", `"` + exe + `"`, "/SC", "ONLOGON"}
+	args := []string{"/Create", "/TN", `\ahko-go`, "/TR", quoteWindowsArg(exe) + " " + startupTaskMarker, "/SC", "ONLOGON"}
 	if exists {
 		args = append(args, "/F")
 	}
@@ -45,4 +46,10 @@ func startupTaskArgs(exe string, enabled, elevated, exists bool) []string {
 		args = append(args, "/RL", "HIGHEST")
 	}
 	return args
+}
+
+func ownsStartupAction(command, arguments string) bool {
+	command = strings.Trim(strings.TrimSpace(command), `"`)
+	base := command[strings.LastIndexAny(command, `/\`)+1:]
+	return strings.EqualFold(base, "ahko.exe") && strings.EqualFold(strings.TrimSpace(arguments), startupTaskMarker)
 }

@@ -28,9 +28,14 @@ func (a *application) checkUpdates(manual bool) {
 	if !manual && !dueForUpdateCheck(cfg) {
 		return
 	}
+	if a.updateBusy {
+		return
+	}
+	a.updateBusy = true
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	go func() {
 		defer cancel()
+		defer func() { a.mainWindow.Update(func() { a.updateBusy = false }) }()
 		client := &http.Client{Timeout: 30 * time.Second}
 		result, err := update.Check(ctx, client, meta.UpdateManifestURL, meta.Version, runtime.GOOS, runtime.GOARCH)
 		if err != nil {
