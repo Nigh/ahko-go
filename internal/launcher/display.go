@@ -52,7 +52,7 @@ func contains(r Rect, x, y int) bool {
 }
 
 const LauncherBaseWidth = 804
-const LauncherBaseHeight = 534
+const LauncherBaseHeight = 630
 
 func LauncherScale(workArea Rect, requested float64) float64 {
 	if math.IsNaN(requested) || math.IsInf(requested, 0) || requested <= 0 {

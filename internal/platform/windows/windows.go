@@ -221,12 +221,14 @@ func inputHookProc(code, wp uintptr, lp unsafe.Pointer) uintptr {
 				event.Key = (*lowLevelKeyboard)(lp).VK
 				event.Modifiers = modifierState()
 				sendHookEvent(queue, event)
+				return uintptr(1)
 			case wmKeyUp, wmSysKeyUp:
 				event.RootWindow = rootForeground()
 				event.Key = (*lowLevelKeyboard)(lp).VK
 				event.KeyUp = true
 				event.Modifiers = modifierState()
 				sendHookEvent(queue, event)
+				return uintptr(1)
 			case wmLButtonDown, wmRButtonDown, wmMButtonDown, wmXButtonDown:
 				event.RootWindow = rootForeground()
 				event.Mouse = true

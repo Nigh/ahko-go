@@ -80,7 +80,7 @@ func (a *application) applySettings(next config.Config, newAccel string) error {
 			a.firstRun, a.configErr = false, nil
 			a.saving.Set(false)
 			a.status.Set("Settings saved.")
-			a.settingsWindow.Hide()
+			a.closeSettingsPreview()
 			a.reload(false)
 		})
 	}()
