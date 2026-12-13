@@ -78,15 +78,17 @@ func (a *application) launcherTile(item scanner.Item) {
 			s.FontWeight(s.Semibold), s.TextColor(s.RGB(205, 211, 221)),
 		)
 		ui.Show(func() bool { return sig.Get() != nil }, func() {
-			ui.Image(sig.Get()).Style(s.Position(s.Absolute), s.Top(19), s.Left(42), s.Width(44), s.Height(44))
+			ui.Image(sig.Get()).Style(a.scaledPosition(36, 18, 56, 56))
 		})
 		ui.Show(func() bool { return sig.Get() == nil }, func() {
-			ui.Text(iconFallback(item)).Style(s.Position(s.Absolute), s.Top(28), s.Left(42), s.Width(44), s.Height(24),
-				s.Align(s.Center), s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.RGB(185, 194, 208)))
+			ui.Text(iconFallback(item)).Style(a.scaledPosition(36, 18, 56, 56),
+				s.Align(s.Center), s.Justify(s.Center), s.TextAlign(s.Center),
+				s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.RGB(185, 194, 208)))
 		})
 		ui.Text(visibleItemName(item.Name)).Style(
-			s.Position(s.Absolute), s.Left(5), s.Right(5), s.Bottom(6), s.FontSize(11),
-			s.SingleLine(true), s.TextColor(s.RGB(244, 246, 250)), s.Align(s.Center),
+			s.Position(s.Absolute), s.Left(5), s.Right(5), s.Bottom(4), s.Height(38),
+			s.FontSize(13), s.FontWeight(s.Bold), s.MaxLines(2),
+			s.TextColor(s.RGB(244, 246, 250)), s.TextAlign(s.Center),
 		).TooltipTruncated()
 	})
 }
@@ -168,7 +170,7 @@ func iconPixelSize() int {
 	for _, display := range mygo.Screen.Displays() {
 		size = max(size, display.ScaleFactor)
 	}
-	return int(48 * size)
+	return int(56 * size)
 }
 
 func (a *application) updateInputRegion() {

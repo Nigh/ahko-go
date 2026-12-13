@@ -29,6 +29,20 @@ func TestLauncherViewNavigatesCategory(t *testing.T) {
 	if a.state.Category != 0 || a.title.Peek() != "Tools" || !tester.HasExactText("Calculator") || tester.HasExactText("Calculator.exe") {
 		t.Fatalf("category navigation state = %d, title %q, texts %q", a.state.Category, a.title.Peek(), tester.Texts())
 	}
+	icon, ok := tester.Find("EXE")
+	if !ok || icon.W != 56 || icon.H != 56 || icon.Center().X < 81 || icon.Center().X > 83 {
+		t.Fatalf("icon bounds = %+v, want centered 56-DIP square", icon)
+	}
+	title, ok := tester.Find("Calculator")
+	if !ok || title.H < 36 || title.H > 40 || title.Center().X < 81 || title.Center().X > 83 {
+		t.Fatalf("title bounds = %+v, want centered two-line area", title)
+	}
+	a.visualScale.Set(1.5)
+	tester.Frame()
+	icon, ok = tester.Find("EXE")
+	if !ok || icon.W != 84 || icon.H != 84 || icon.Center().X < 121 || icon.Center().X > 125 {
+		t.Fatalf("scaled icon bounds = %+v, want centered 84-DIP square", icon)
+	}
 	if err := tester.Click("Tools"); err != nil {
 		t.Fatal(err)
 	}
