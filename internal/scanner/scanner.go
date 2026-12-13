@@ -11,8 +11,17 @@ const MaxItems = 16
 
 var DefaultKeys = []string{"1", "2", "3", "q", "w", "e", "a", "s", "d", "4", "r", "f", "z", "x", "c", "v"}
 
+type Privilege uint8
+
+const (
+	Inherit Privilege = iota
+	Admin
+	Standard
+)
+
 type Item struct {
 	Name, Path, Icon, Key string
+	Privilege             Privilege
 	Directory             bool
 	Children              []Item
 }
@@ -28,13 +37,12 @@ func Scan(root string) ([]Item, error) {
 		return nil, err
 	}
 	icons := iconNames(entries)
-	candidates := make([]entry, 0, MaxItems)
-	childrenByPath := make(map[string][]Item)
-	categoryIcons := make(map[string]string)
+	items := make([]Item, 0, MaxItems)
 	for _, e := range entries {
 		if !e.dir && strings.EqualFold(filepath.Ext(e.name), ".png") {
 			continue
 		}
+		item := newItem(e)
 		if e.dir {
 			children, icon, err := scanChildren(e.path)
 			if err != nil {
@@ -43,31 +51,19 @@ func Scan(root string) ([]Item, error) {
 			if len(children) == 0 {
 				continue
 			}
-			childrenByPath[e.path] = children
-			categoryIcons[e.path] = icon
-		}
-		candidates = append(candidates, e)
-		if len(candidates) == MaxItems {
-			break
-		}
-	}
-	assignKeys(candidates)
-	items := make([]Item, 0, len(candidates))
-	for _, e := range candidates {
-		name, key := parseKey(e.name)
-		item := Item{Name: name, Path: e.path, Key: key}
-		if e.dir {
-			item.Directory = true
-			item.Children = childrenByPath[e.path]
-			item.Icon = categoryIcons[e.path]
-			if custom := icons[strings.ToLower(name)]; custom != "" {
+			item.Children, item.Icon = children, icon
+			if custom := icons[strings.ToLower(item.Name)]; custom != "" {
 				item.Icon = custom
 			}
 		} else {
-			item.Icon = icons[strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))]
+			item.Icon = icons[strings.ToLower(strings.TrimSuffix(item.Name, filepath.Ext(item.Name)))]
 		}
 		items = append(items, item)
+		if len(items) == MaxItems {
+			break
+		}
 	}
+	assignKeys(items)
 	return items, nil
 }
 
@@ -77,24 +73,19 @@ func scanChildren(dir string) ([]Item, string, error) {
 		return nil, "", err
 	}
 	icons := iconNames(entries)
-	targets := make([]entry, 0, len(entries))
+	items := make([]Item, 0, min(len(entries), MaxItems))
 	for _, e := range entries {
-		if e.dir || !strings.EqualFold(filepath.Ext(e.name), ".png") {
-			targets = append(targets, e)
+		if !e.dir && strings.EqualFold(filepath.Ext(e.name), ".png") {
+			continue
+		}
+		item := newItem(e)
+		item.Icon = icons[strings.ToLower(strings.TrimSuffix(item.Name, filepath.Ext(item.Name)))]
+		items = append(items, item)
+		if len(items) == MaxItems {
+			break
 		}
 	}
-	if len(targets) > MaxItems {
-		targets = targets[:MaxItems]
-	}
-	assignKeys(targets)
-	items := make([]Item, 0, len(targets))
-	for _, e := range targets {
-		name, key := parseKey(e.name)
-		items = append(items, Item{
-			Name: name, Path: e.path, Icon: icons[strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))],
-			Key: key, Directory: e.dir,
-		})
-	}
+	assignKeys(items)
 	return items, icons["_icon"], nil
 }
 
@@ -141,33 +132,47 @@ func validKey(key string) bool {
 	return false
 }
 
-func parseKey(name string) (string, string) {
-	if len(name) >= 3 && name[0] == '[' && name[2] == ']' && validKey(name[1:2]) {
-		return name[3:], strings.ToLower(name[1:2])
+func newItem(e entry) Item {
+	item := Item{Name: e.name, Path: e.path, Directory: e.dir}
+	for strings.HasPrefix(item.Name, "[") {
+		prefix, rest, ok := strings.Cut(item.Name[1:], "]")
+		if !ok {
+			break
+		}
+		// A minus always wins, including when both signs are present.
+		if strings.Contains(prefix, "-") {
+			item.Privilege = Standard
+		} else if strings.Contains(prefix, "+") && item.Privilege != Standard {
+			item.Privilege = Admin
+		}
+		key := strings.ReplaceAll(strings.ReplaceAll(prefix, "+", ""), "-", "")
+		if key != "" && item.Key == "" && validKey(key) {
+			item.Key = strings.ToLower(key)
+		} else if key != "" || prefix == "" {
+			break
+		}
+		item.Name = rest
 	}
-	return name, ""
+	return item
 }
 
-func assignKeys(entries []entry) {
+func assignKeys(items []Item) {
 	reserved := make(map[string]bool, len(DefaultKeys))
-	for _, e := range entries {
-		_, key := parseKey(e.name)
-		if key != "" {
+	for i := range items {
+		key := items[i].Key
+		if reserved[key] {
+			items[i].Key = ""
+		} else if key != "" {
 			reserved[key] = true
 		}
 	}
-	claimed := make(map[string]bool, len(reserved))
-	for i := range entries {
-		name, key := parseKey(entries[i].name)
-		if key != "" && !claimed[key] {
-			claimed[key] = true
-			entries[i].name = "[" + key + "]" + name
+	for i := range items {
+		if items[i].Key != "" {
 			continue
 		}
-		entries[i].name = name
 		for _, candidate := range DefaultKeys {
 			if !reserved[candidate] {
-				entries[i].name = "[" + candidate + "]" + name
+				items[i].Key = candidate
 				reserved[candidate] = true
 				break
 			}

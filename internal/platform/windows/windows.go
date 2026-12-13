@@ -17,6 +17,8 @@ import (
 	"unsafe"
 
 	"github.com/Nigh/ahko-go/internal/launcher"
+	"github.com/Nigh/ahko-go/internal/scanner"
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -43,11 +45,35 @@ var (
 
 func proc(dll *syscall.LazyDLL, name string) *syscall.LazyProc { return dll.NewProc(name) }
 
-func Launch(path string, elevated bool) error {
-	verb := "open"
-	if elevated {
-		verb = "runas"
+func Launch(path string, privilege scanner.Privilege) error {
+	if privilege == scanner.Inherit {
+		return shellOpen(path, "open")
 	}
+	token := windows.GetCurrentProcessToken()
+	elevated, err := tokenElevated(token)
+	if err != nil {
+		return err
+	}
+	switch privilegeChange(privilege, elevated) {
+	case scanner.Inherit:
+		return shellOpen(path, "open")
+	case scanner.Admin:
+		return shellOpen(path, "runas")
+	case scanner.Standard:
+		return launchStandard(token, path)
+	default:
+		return errors.New("unknown launch privilege")
+	}
+}
+
+func privilegeChange(requested scanner.Privilege, elevated bool) scanner.Privilege {
+	if (requested == scanner.Admin && elevated) || (requested == scanner.Standard && !elevated) {
+		return scanner.Inherit
+	}
+	return requested
+}
+
+func shellOpen(path, verb string) error {
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return err

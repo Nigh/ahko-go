@@ -2,7 +2,11 @@
 
 package windows
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/Nigh/ahko-go/internal/scanner"
+)
 
 type InputEvent struct {
 	Key        uint32
@@ -16,7 +20,8 @@ type InputEvent struct {
 
 var errUnsupported = errors.New("Windows platform feature unavailable")
 
-func Launch(string, bool) error                        { return errUnsupported }
+func Launch(string, scanner.Privilege) error           { return errUnsupported }
+func OpenStandard(string) int                          { return 1 }
 func Foreground() (uintptr, int64)                     { return 0, 0 }
 func FileIcon(string, int) ([]byte, error)             { return nil, errUnsupported }
 func IsFullscreen(uintptr) bool                        { return false }

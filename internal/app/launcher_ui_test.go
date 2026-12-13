@@ -8,6 +8,101 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestLauncherHeaderMatchesGrid(t *testing.T) {
+	a := newApplication()
+	a.visibleItems.Set([]scanner.Item{{Name: "One", Key: "1", Path: "one"}, {Name: "Two", Key: "2", Path: "two"}})
+	tester := ui.NewTester(a.launcherView, launcher.LauncherBaseWidth, launcher.LauncherBaseHeight)
+	t.Cleanup(tester.Close)
+	for _, scale := range []float64{1, 1.5} {
+		a.visualScale.Set(scale)
+		tester.Frame()
+		header, ok := tester.Find("More menu")
+		first, ok1 := tester.Find("One, key 1")
+		second, ok2 := tester.Find("Two, key 2")
+		if !ok || !ok1 || !ok2 || header.X != second.X || header.W != second.W ||
+			second.Y-header.Y-header.H != second.X-first.X-first.W {
+			t.Fatalf("scale %v: header %+v, first %+v, second %+v", scale, header, first, second)
+		}
+	}
+	a.visualScale.Set(1)
+	a.previewOpacity.Set(100)
+	a.previewBackground.Set("#ff0000")
+	a.previewBorder.Set("#00ff00")
+	tester.Frame()
+	if c := tester.Image().RGBAAt(40, 31); c.R != 255 || c.G != 0 || c.B != 0 {
+		t.Fatalf("custom background = %v", c)
+	}
+	if c := tester.Image().RGBAAt(gridX, 31); c.G != 255 || c.R != 0 || c.B != 0 {
+		t.Fatalf("custom border = %v", c)
+	}
+	a.previewBackground.Set("#ff000080")
+	a.previewOpacity.Set(50)
+	tester.Frame()
+	if c := tester.Image().RGBAAt(40, 31); c.A != 64 {
+		t.Fatalf("color alpha × card opacity = %v, want 64", c.A)
+	}
+	a.previewBackground.Set("#ff0000")
+	a.previewOpacity.Set(100)
+	for _, theme := range []string{"sakura", "neon", "cyberpunk", "ice", "starry", "blueprint", "magical", "tarot"} {
+		a.previewTheme.Set(theme)
+		tester.Frame()
+		img := tester.Image()
+		for _, region := range []struct{ top, height int }{{titleY, titleHeight}, {gridY, cardHeight}} {
+			// Right margin excludes labels, icons, rounded corners and outer border.
+			first := img.RGBAAt(gridX+96, region.top+8)
+			var patterned bool
+			for y := region.top + 6; y < region.top+region.height-6 && !patterned; y++ {
+				for x := gridX + 96; x < gridX+120; x++ {
+					if img.RGBAAt(x, y) != first {
+						patterned = true
+						break
+					}
+				}
+			}
+			if !patterned || (first.R == 255 && first.G == 0 && first.B == 0) {
+				t.Errorf("%s at y=%d: missing pattern or Simple fill leaked", theme, region.top)
+			}
+		}
+	}
+}
+
+func TestThemeFrameAndShortcut(t *testing.T) {
+	a := newApplication()
+	a.visibleItems.Set([]scanner.Item{{Name: "One", Key: "q", Path: "one"}})
+	tester := ui.NewTester(a.launcherView, 480, 690)
+	t.Cleanup(tester.Close)
+	for _, theme := range []string{"sakura", "neon", "cyberpunk", "ice", "starry", "blueprint", "magical", "tarot", "simple"} {
+		a.previewTheme.Set(theme)
+		for _, scale := range []float64{.5, 1, 2} {
+			a.visualScale.Set(scale)
+			a.previewOpacity.Set(1)
+			tester.Frame()
+			key, ok := tester.Find("Q")
+			tile, found := tester.Find("One, key Q")
+			if !ok || !found || key.X < tile.X+float32(6*scale) || key.Y < tile.Y+float32(4*scale) || key.X+key.W > tile.X+tile.W/4 || key.Y+key.H > tile.Y+tile.H/4 {
+				t.Errorf("%s scale %g: shortcut %+v outside safe corner of %+v", theme, scale, key, tile)
+			}
+		}
+		a.visualScale.Set(1)
+		tester.Frame()
+		img := tester.Image()
+		tile, _ := tester.Find("One, key Q")
+		for _, pos := range [][2]int{{gridX, titleY + 19}, {int(tile.X), int(tile.Y) + 64}} {
+			x, y := pos[0], pos[1]
+			var edge uint8
+			for i := range 7 {
+				edge = max(edge, img.RGBAAt(x+i, y).A)
+			}
+			if edge < 75 || img.RGBAAt(x+24, y).A > 15 {
+				t.Errorf("%s at %d: edge %d, fill %d", theme, y, edge, img.RGBAAt(x+24, y).A)
+			}
+			if theme != "simple" && theme != "neon" && img.RGBAAt(x, y).A != 0 {
+				t.Errorf("%s: extra outer frame at %d,%d", theme, x, y)
+			}
+		}
+	}
+}
+
 func TestLauncherViewNavigatesCategory(t *testing.T) {
 	a := newApplication()
 	a.state.Category = -1

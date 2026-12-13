@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Nigh/ahko-go/internal/config"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestSaveConfigDoesNotOverwriteNewFallback(t *testing.T) {
@@ -54,6 +55,62 @@ func TestSaveConfigDoesNotOverwriteNewFallback(t *testing.T) {
 		t.Fatalf("fallback = %q, want %q", got, existing)
 	}
 }
+
+func TestAppearancePreviewAndCancel(t *testing.T) {
+	a := newApplication()
+	a.cfg.Theme, a.cfg.Background, a.cfg.Border, a.cfg.Opacity = "sakura", "#223344", "#8090AA", 65
+	a.beginSettings()
+	tester := ui.NewTester(a.settingsView, 600, 680)
+	t.Cleanup(tester.Close)
+	click := func(label string) {
+		t.Helper()
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !tester.HasText("樱花") || tester.HasText("Background color") || tester.HasText("Border color") {
+		t.Fatal("illustrated themes must hide Simple colors")
+	}
+	click("Theme")
+	click("Simple")
+	click("Background palette")
+	click("Red")
+	tester.Key(0, ui.KeyEscape)
+	click("Border palette")
+	click("Hex")
+	tester.Key(ui.Cmd, ui.KeyA)
+	tester.Type("#ABCD1280")
+	tester.Key(0, ui.KeyEscape)
+	a.previewOpacity.Set(80)
+	tester.Frame()
+	if a.previewTheme.Peek() != "simple" || a.previewBackground.Peek() != "#EF4444" || a.previewBorder.Peek() != "#ABCD1280" {
+		t.Fatalf("picker preview: %s %s %s", a.previewTheme.Peek(), a.previewBackground.Peek(), a.previewBorder.Peek())
+	}
+	if a.cfg.Theme != "sakura" || a.cfg.Background != "#223344" || a.cfg.Border != "#8090AA" || a.cfg.Opacity != 65 {
+		t.Fatal("appearance edits changed saved values")
+	}
+	click("Reset Background")
+	if a.previewBackground.Peek() != "" || a.previewBorder.Peek() != "#ABCD1280" {
+		t.Fatal("background reset must clear only the background")
+	}
+	click("Theme")
+	click("霓虹")
+	if a.previewTheme.Peek() != "neon" || a.previewBorder.Peek() != "#ABCD1280" || tester.HasText("Border color") {
+		t.Fatal("illustrated themes must hide but retain Simple colors")
+	}
+	click("Theme")
+	click("Simple")
+	click("Reset Border")
+	if a.previewBorder.Peek() != "" {
+		t.Fatal("border reset did not clear the custom color")
+	}
+	click("Cancel")
+	if a.previewTheme.Peek() != "sakura" || !tester.HasText("樱花") || a.previewBackground.Peek() != "#223344" ||
+		a.previewBorder.Peek() != "#8090AA" || a.previewOpacity.Peek() != 65 {
+		t.Fatal("cancel did not restore the saved appearance")
+	}
+}
+
 func TestBeginSettingsUsesStartupTaskState(t *testing.T) {
 	a := newApplication()
 	a.cfg.AutoStart = false

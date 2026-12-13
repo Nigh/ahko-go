@@ -47,6 +47,10 @@ Use a disposable Watch Folder and test on Windows 10/11 amd64. Do not run startu
 - [ ] `Alt+Q` opens launcher.
 - [ ] Keyboard layout matches `1 2 3 4 / q w e r / a s d f / z x c v`.
 - [ ] Transparent spaces reveal the underlying app.
+- [ ] Both header buttons match the grid's fill, border, corner radius, hover and pressed states. The gap below them matches the gap between rows.
+- [ ] In Simple, pick background and border colors, enter HEX and reset each. Preview all eight patterned themes on cards and headers. Switch back to check Simple colors, then check Cancel, Save and Reload.
+- [ ] Compare 1% and 100% background opacity. Borders stay visible, no extra outer fill appears, and shortcut keys stay inside the artwork at each scale.
+- [ ] From normal and elevated instances, compare `[q+]`, `[w-]` and `[e]` copies of a test executable in Task Manager's Elevated column. Cancel UAC and check that no fallback process starts.
 - [ ] Empty grid spaces pass clicks to the underlying app.
 - [ ] Launcher does not activate or steal focus.
 - [ ] All explicit and automatic item keys work.

@@ -3,7 +3,6 @@ package app
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/Nigh/ahko-go/internal/meta"
 	"github.com/Nigh/ahko-go/internal/platform/windows"
@@ -19,75 +18,150 @@ func (a *application) settingsView() {
 			a.positionLauncherAtScale(foregroundID, scale)
 		}
 	})
-	ui.Watch(func() float64 { return a.opacityDraft.Get() }, func(opacity, _ float64) {
-		if a.settingsWindow != nil && a.settingsWindow.IsVisible() {
-			a.previewOpacity.Set(opacity)
-		}
-	})
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(22), s.Gap(12)).Children(func() {
-		ui.Text("ahko Settings").Style(s.FontSize(21), s.FontWeight(s.Semibold))
-		ui.Field("Watch Folder", func() {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.TextInput(a.watchDraft).Placeholder("Choose a folder containing shortcuts and files").Style(s.Grow(1))
-				ui.Button("Browse…").OnClick(a.browseWatchFolder)
-			})
-		}).Description("Folder scanned for shortcuts, files, and category folders.")
 
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Align(s.Center)).Children(func() {
+			ui.Text("ahko Settings").Style(s.FontSize(21), s.FontWeight(s.Semibold))
+			ui.Spacer()
+			ui.Text("Version "+meta.Version).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		})
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(8), s.Padding(4, 12, 4, 4)).Disabled(a.saving).Children(func() {
+			a.launcherSettings()
+			ui.Divider()
+			a.appearanceSettings()
+			ui.Divider()
+			a.startupSettings()
+		})
+		ui.Divider()
+		ui.Text(a.status).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.MaxLines(3)).
+			TooltipTruncated().Hidden(func() bool { return a.status.Get() == "" })
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Button("GitHub project").OnClick(func() { _ = mygo.Shell.OpenPath(meta.Repository) })
+			ui.Button("Donate").OnClick(func() { _ = mygo.Shell.OpenPath(meta.Donate) })
+			ui.Spacer()
+			ui.Button("Cancel").Disabled(a.saving).OnClick(a.cancelSettings)
+			ui.PrimaryButton("Save").Disabled(a.saving).OnClick(a.saveSettings)
+		})
+	})
+}
+
+func (a *application) launcherSettings() {
+	ui.Text("Launcher").Style(s.FontSize(16), s.FontWeight(s.Semibold))
+	ui.Field("Watch Folder", func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.TextInput(a.watchDraft).Placeholder("Folder containing shortcuts, files and categories").Style(s.Grow(1), s.MinWidth(0))
+			ui.Button("Browse…").OnClick(a.browseWatchFolder)
+		})
+	})
+	ui.Row().Style(s.Gap(16)).Children(func() {
 		ui.Field("Global shortcut", func() {
 			ui.ShortcutRecorder(a.shortcutDraft).OnRecording(a.shortcutRecording).Validate(func(shortcut ui.KeyShortcut) error {
 				if _, err := ahkFromAccelerator(shortcut.Accelerator()); err != nil {
 					return errors.New("Use A–Z, 0–9, or F1–F12.")
 				}
 				return nil
-			}).Disabled(func() bool { return a.saving.Get() })
-		}).Description("Shortcut that opens or closes the launcher.")
-
+			})
+		}).Style(s.Basis(0), s.Grow(1))
 		ui.Field("Show on display", func() {
 			ui.Select(a.showAtDraft, showAtOptions())
-		}).Description("Selects the display used when launcher opens.")
-		ui.Checkbox(a.fullscreenDraft, "Allow launch during full screen")
-		ui.Checkbox(a.autoStartDraft, "Start with Windows").Disabled(func() bool {
-			return a.saving.Get() || !a.startupReady.Get()
-		})
-		ui.Show(func() bool { return a.autoStartDraft.Get() }, func() {
-			ui.Checkbox(a.autoStartAdminDraft, "Run startup task as administrator").Disabled(func() bool {
-				return a.saving.Get() || !a.startupReady.Get()
-			})
-		})
-		ui.Checkbox(a.autoUpdateDraft, "Check for updates automatically").Disabled(func() bool { return meta.UpdateManifestURL == "" })
-		ui.Show(func() bool { return meta.UpdateManifestURL == "" }, func() {
-			ui.Text("Automatic updates need a Go-only release channel.").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-		})
+		}).Style(s.Basis(0), s.Grow(1))
+	})
+	ui.Checkbox(a.fullscreenDraft, "Allow launch during full screen")
+}
 
-		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Field("Launcher scale", func() {
-				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-					ui.StepSlider(a.scaleDraft, 0.5, 2, 0.01).Style(s.Grow(1))
-					ui.NumberInput(a.scaleDraft, 0.5, 2, 0.01).Style(s.Width(100))
-				})
-			}).Description("Changes launcher size from 0.5 to 2; preview updates immediately.").Style(s.Grow(1))
-			ui.Field("Card opacity", func() {
-				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-					ui.StepSlider(a.opacityDraft, 1, 100, 1).Style(s.Grow(1))
-					ui.NumberInput(a.opacityDraft, 1, 100, 1).Style(s.Width(100))
-				})
-			}).Description("Changes card opacity from 1% to 100%; preview updates immediately.").Style(s.Grow(1))
-		})
+func (a *application) themeSelector() {
+	themes := [...]struct{ id, label string }{
+		{"simple", "Simple"}, {"sakura", "樱花"}, {"neon", "霓虹"},
+		{"cyberpunk", "赛博朋克"}, {"ice", "冰雪"}, {"starry", "星空"},
+		{"blueprint", "蓝图"}, {"magical", "魔法少女"}, {"tarot", "塔罗"},
+	}
+	labels := make([]string, len(themes))
+	for i, theme := range themes {
+		labels[i] = theme.label
+	}
+	selected := ui.NewSignal("")
+	ui.Watch(a.previewTheme.Get, func(id, _ string) {
+		for _, theme := range themes {
+			if theme.id == id {
+				selected.Set(theme.label)
+				return
+			}
+		}
+	})
+	ui.Select(selected, labels).Label("Theme").OnChange(func() {
+		for _, theme := range themes {
+			if theme.label == selected.Peek() {
+				a.previewTheme.Set(theme.id)
+				return
+			}
+		}
+	})
+}
 
-		ui.Text(fmt.Sprintf("Version %s", meta.Version)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			ui.Button("GitHub project").OnClick(func() { _ = mygo.Shell.OpenPath(meta.Repository) })
-			ui.Button("Donate").OnClick(func() { _ = mygo.Shell.OpenPath(meta.Donate) })
-			ui.Button("Check updates").OnClick(func() { a.checkUpdates(true) })
+func (a *application) appearanceSettings() {
+	ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Text("Appearance").Style(s.FontSize(16), s.FontWeight(s.Semibold))
+		ui.Text("Live preview").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Spacer()
+		ui.Text("Theme")
+		a.themeSelector()
+	})
+	ui.Row().Style(s.Gap(16), s.Align(s.Start)).Hidden(func() bool { return a.previewTheme.Get() != "simple" }).Children(func() {
+		background, border := ui.NewSignal(s.Color{}), ui.NewSignal(s.Color{})
+		ui.Watch(a.palette, func(p, _ cardPalette) {
+			background.Set(p.background)
+			border.Set(p.border)
 		})
-		ui.Show(func() bool { return strings.TrimSpace(a.status.Get()) != "" }, func() {
-			ui.Text(a.status).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		appearanceColor("Background", background, a.previewBackground)
+		appearanceColor("Border", border, a.previewBorder)
+	})
+	ui.Row().Style(s.Gap(16)).Children(func() {
+		appearanceSlider("Launcher scale", a.scaleDraft, 0.5, 2, 0.01)
+		appearanceSlider("Background opacity (%)", a.previewOpacity, 1, 100, 1)
+	})
+}
+
+func appearanceColor(label string, color *ui.Signal[s.Color], draft *ui.Signal[string]) {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Basis(0), s.Grow(1)).Children(func() {
+		ui.Text(label + " color")
+		ui.ColorWell(color).Label(label + " palette").Tooltip("Choose a color").OnChange(func() {
+			c := color.Peek()
+			if c.A == 255 {
+				draft.Set(fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B))
+			} else {
+				draft.Set(fmt.Sprintf("#%02X%02X%02X%02X", c.R, c.G, c.B, c.A))
+			}
 		})
-		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
-			ui.Button("Cancel").Disabled(func() bool { return a.saving.Get() }).OnClick(a.cancelSettings)
-			ui.Button("Save").Disabled(func() bool { return a.saving.Get() }).OnClick(a.saveSettings)
+		ui.Button("Reset").Label("Reset " + label).Disabled(func() bool { return draft.Get() == "" }).
+			OnClick(func() { draft.Set("") })
+	})
+}
+
+func appearanceSlider(label string, value *ui.Signal[float64], min, max, step float64) {
+	ui.Field(label, func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.StepSlider(value, min, max, step).Style(s.Grow(1))
+			ui.NumberInput(value, min, max, step).Label(label)
+		})
+	}).Style(s.Basis(0), s.Grow(1))
+}
+
+func (a *application) startupSettings() {
+	ui.Text("Startup and updates").Style(s.FontSize(16), s.FontWeight(s.Semibold))
+	ui.Row().Style(s.Gap(16), s.Wrap(true)).Children(func() {
+		ui.Checkbox(a.autoStartDraft, "Start with Windows").Disabled(func() bool { return !a.startupReady.Get() })
+		ui.Checkbox(a.autoStartAdminDraft, "Run startup task as administrator").Disabled(func() bool {
+			return !a.startupReady.Get() || !a.autoStartDraft.Get()
 		})
 	})
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Checkbox(a.autoUpdateDraft, "Check for updates automatically").Disabled(meta.UpdateManifestURL == "")
+		ui.Spacer()
+		ui.Button("Check updates").OnClick(func() { a.checkUpdates(true) })
+	})
+	if meta.UpdateManifestURL == "" {
+		ui.Text("Automatic updates need a Go-only release channel.").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	}
 }
 
 func showAtOptions() []string {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/Nigh/ahko-go/internal/app"
 	"github.com/Nigh/ahko-go/internal/meta"
+	"github.com/Nigh/ahko-go/internal/platform/windows"
 	"github.com/Nigh/ahko-go/internal/update"
 	"github.com/egoist/mygo"
 )
@@ -13,6 +14,11 @@ import (
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "--open-standard":
+			if len(os.Args) != 3 {
+				os.Exit(1)
+			}
+			os.Exit(windows.OpenStandard(os.Args[2]))
 		case "--apply-update":
 			if len(os.Args) != 5 {
 				update.ShowUpdateError("invalid update helper arguments")

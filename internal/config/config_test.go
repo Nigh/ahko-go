@@ -25,7 +25,7 @@ func TestLoadOldINI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.WatchFolder != `C:\watch` || c.Hotkey != "!q" || !c.Fullscreen || c.ShowAt != 17 || c.AutoUpdate || c.Scale != 1 || c.Opacity != 86 {
+	if c.WatchFolder != `C:\watch` || c.Hotkey != "!q" || !c.Fullscreen || c.ShowAt != 17 || c.AutoUpdate || c.Scale != 1 || c.Opacity != 86 || c.Theme != "simple" || c.Background != "" || c.Border != "" {
 		t.Fatalf("old settings not loaded: %+v", c)
 	}
 	if c.Extra["update"]["ver"] != "1.2" || c.Extra["update"]["last"] != "2020-01-01" || c.Extra["update"]["mirror"] != "https://example.test" {
@@ -117,6 +117,53 @@ func TestExtraRoundTripAndAtomicReplace(t *testing.T) {
 	}
 }
 
+func TestLauncherAppearanceRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "setting.ini")
+	c := Defaults()
+	c.Extra["SETTINGS"] = map[string]string{"THEME": "invalid", "Background": "invalid", "Other": "keep"}
+	for _, theme := range []string{"simple", "sakura", "neon", "cyberpunk", "ice", "starry", "blueprint", "magical", "tarot"} {
+		for _, color := range []string{"#aB90fF", "#FF998880", ""} {
+			c.Theme, c.Background, c.Border = theme, color, "#123aBC"
+			if err := Save(path, c); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Theme != theme || got.Background != color || got.Border != c.Border || got.Extra["settings"]["Other"] != "keep" {
+				t.Fatalf("theme %q, background %q: got %+v", theme, color, got)
+			}
+		}
+	}
+	c.Background = "#123456789"
+	if err := Save(path, c); err == nil {
+		t.Fatal("saved invalid background")
+	}
+	got, err := Load(path)
+	if err != nil || got.Theme != "tarot" || got.Background != "" {
+		t.Fatalf("invalid save replaced last valid settings: %+v, %v", got, err)
+	}
+}
+
+func TestLegacyThemeColors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "setting.ini")
+	for _, tc := range []struct{ ini, background, border string }{
+		{"theme=dark", "", ""},
+		{"theme=light", "#F7F9FD", "#7789A6"},
+		{"background=#112233\ntheme=ocean", "#112233", "#4DC9F5"},
+		{"theme=forest\nbackground=#445566", "#445566", "#79D19F"},
+	} {
+		if err := os.WriteFile(path, []byte("[settings]\n"+tc.ini), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Load(path)
+		if err != nil || got.Theme != "simple" || got.Background != tc.background || got.Border != tc.border {
+			t.Fatalf("%s: %+v, %v", tc.ini, got, err)
+		}
+	}
+}
+
 func TestLoadRejectsMalformedConfig(t *testing.T) {
 	for name, contents := range map[string]string{
 		"missing separator": "not an ini entry\n",
@@ -124,6 +171,12 @@ func TestLoadRejectsMalformedConfig(t *testing.T) {
 		"nonfinite scale":   "[settings]\nscale=NaN\n",
 		"large scale":       "[settings]\nscale=5\n",
 		"large opacity":     "[settings]\nopacity=101\n",
+		"unknown theme":     "[settings]\ntheme=solar\n",
+		"invalid border":    "[settings]\nborder=#11223Z\n",
+		"missing hash":      "[settings]\nbackground=ABCDEF\n",
+		"short color":       "[settings]\nbackground=#abc\n",
+		"short alpha":       "[settings]\nbackground=#11ffcc0\n",
+		"nonhex color":      "[settings]\nbackground=#12345g\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "setting.ini")

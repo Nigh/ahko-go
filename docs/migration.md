@@ -13,7 +13,9 @@ The app reads the original INI sections and keeps unrecognized values:
 | `[settings] autostart` | Task Scheduler startup |
 | `[settings] autostart_admin` | Elevated startup task |
 | `[settings] scale` | Launcher scale; defaults to `1` |
-| `[settings] opacity` | Card alpha; settings accept 1–100 and default to `86` |
+| `[settings] opacity` | Background opacity only; settings accept 1–100 and default to `86`. Borders keep their own alpha. |
+| `[settings] theme` | `simple` (default), `sakura`, `neon`, `cyberpunk`, `ice`, `starry`, `blueprint`, `magical` or `tarot`. Old Dark, Light, Ocean and Forest presets load as Simple with their colors. |
+| `[settings] background`, `[settings] border` | Optional `#RRGGBB` or `#RRGGBBAA` colors for Simple cards and header buttons. Clear either to restore its default. |
 | `[update] autoupdate` | Automatic update preference; feed remains disabled until configured |
 | `[update] ver`, `last`, `mirror` | Preserved as unknown legacy values; never used to select an AHK download |
 

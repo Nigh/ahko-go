@@ -22,11 +22,13 @@ import (
 const (
 	cardWidth   = 128
 	cardHeight  = 128
-	stepX       = 136
-	stepY       = 136
+	cardGap     = 8
+	stepX       = cardWidth + cardGap
+	stepY       = cardHeight + cardGap
 	gridX       = 18
-	gridY       = 78
+	titleY      = 12
 	titleHeight = 38
+	gridY       = titleY + titleHeight + cardGap
 	vkEscape    = 0x1b
 	vkBacktick  = 0xc0
 )
@@ -57,6 +59,7 @@ type application struct {
 	startupAdmin              bool
 	updateBusy                bool
 	visualScale               *ui.Signal[float64]
+	colors                    *ui.Memo[cardPalette]
 	visibleItems              *ui.Signal[[]scanner.Item]
 	title                     *ui.Signal[string]
 	status                    *ui.Signal[string]
@@ -68,8 +71,11 @@ type application struct {
 	autoStartAdminDraft       *ui.Signal[bool]
 	autoUpdateDraft           *ui.Signal[bool]
 	scaleDraft                *ui.Signal[float64]
-	opacityDraft              *ui.Signal[float64]
+	previewBorder             *ui.Signal[string]
+	art                       themeCanvases
 	previewOpacity            *ui.Signal[float64]
+	previewTheme              *ui.Signal[string]
+	previewBackground         *ui.Signal[string]
 	saving                    *ui.Signal[bool]
 	iconSignals               map[string]*ui.Signal[*ui.Bitmap]
 }
@@ -85,8 +91,9 @@ func Run() error {
 }
 
 func newApplication() *application {
+	defaults := config.Defaults()
 	return &application{
-		cfg:                 config.Defaults(),
+		cfg:                 defaults,
 		visualScale:         ui.NewSignal(1.0),
 		visibleItems:        ui.NewSignalFunc[[]scanner.Item](nil, nil),
 		title:               ui.NewSignal(meta.Name),
@@ -99,9 +106,11 @@ func newApplication() *application {
 		autoStartAdminDraft: ui.NewSignal(false),
 		startupReady:        ui.NewSignal(false),
 		autoUpdateDraft:     ui.NewSignal(false),
-		scaleDraft:          ui.NewSignal(1.0),
-		opacityDraft:        ui.NewSignal(86.0),
-		previewOpacity:      ui.NewSignal(float64(config.Defaults().Opacity)),
+		scaleDraft:          ui.NewSignal(defaults.Scale),
+		previewBorder:       ui.NewSignal(defaults.Border),
+		previewOpacity:      ui.NewSignal(float64(defaults.Opacity)),
+		previewTheme:        ui.NewSignal(defaults.Theme),
+		previewBackground:   ui.NewSignal(defaults.Background),
 		saving:              ui.NewSignal(false),
 		iconSignals:         make(map[string]*ui.Signal[*ui.Bitmap]),
 	}
@@ -129,6 +138,7 @@ func (a *application) start() {
 	if a.cfg.AutoStartAdmin && !a.cfg.AutoStart {
 		a.cfg.AutoStartAdmin = false
 	}
+	a.resetAppearance()
 	a.mainWindow = mygo.NewWindow(mygo.WindowOptions{
 		Title: meta.Name, Width: launcher.LauncherBaseWidth, Height: launcher.LauncherBaseHeight,
 		Hidden: true, Frameless: true, Transparent: true, AlwaysOnTop: true,
@@ -143,7 +153,7 @@ func (a *application) start() {
 		a.hideLauncher()
 	})
 	a.settingsWindow = mygo.NewWindow(mygo.WindowOptions{
-		Title: "ahko Settings", Width: 650, Height: 760, MinWidth: 570, MinHeight: 650,
+		Title: "ahko Settings", Width: 680, Height: 680, MinWidth: 600, MinHeight: 420,
 		Hidden: true, Content: ui.View(a.settingsView),
 	})
 	a.settingsWindow.OnClose(func(e *mygo.CloseEvent) {
@@ -317,6 +327,9 @@ func (a *application) reload(initial bool) {
 					a.showSettings()
 				}
 				return
+			}
+			if !a.settingsWindow.IsVisible() {
+				a.resetAppearance()
 			}
 			a.rootItems = items
 			a.iconSignals = make(map[string]*ui.Signal[*ui.Bitmap], len(icons))
@@ -575,9 +588,9 @@ func (a *application) activate(item scanner.Item) {
 		}
 	}
 	a.hideLauncher()
-	path, name := item.Path, item.Name
+	path, name, privilege := item.Path, item.Name, item.Privilege
 	go func() {
-		if err := windows.Launch(path, false); err != nil {
+		if err := windows.Launch(path, privilege); err != nil {
 			a.mainWindow.Update(func() { a.showLaunchError(name, err) })
 		}
 	}()
@@ -646,12 +659,19 @@ func (a *application) saveSettings() {
 		a.status.Set("Scale must be between 0.5 and 2.")
 		return
 	}
-	opacity := a.opacityDraft.Get()
+	opacity := a.previewOpacity.Get()
 	if math.IsNaN(opacity) || math.IsInf(opacity, 0) || math.Trunc(opacity) != opacity || opacity < 1 || opacity > 100 {
 		a.status.Set("Opacity must be between 1 and 100.")
 		return
 	}
 	next := a.cfg
+	next.Theme = a.previewTheme.Get()
+	next.Background = a.previewBackground.Get()
+	next.Border = a.previewBorder.Get()
+	if err := config.ValidateAppearance(next.Theme, next.Background, next.Border); err != nil {
+		a.status.Set(err.Error())
+		return
+	}
 	next.WatchFolder = watchFolder
 	next.Hotkey = rawHotkey
 	next.ShowAt = showAt
@@ -689,13 +709,13 @@ func (a *application) showSettings() {
 	a.settingsPreviewWasVisible = a.state.Visible
 	a.beginSettings()
 	if a.mainWindow != nil {
+		a.mainWindow.SetAlwaysOnTop(false)
 		a.mainWindow.SetInputRegion([]mygo.Rectangle{})
 	}
 	if a.hookStop != nil {
 		a.hookStop()
 		a.hookStop = nil
 	}
-	a.previewOpacity.Set(float64(a.cfg.Opacity))
 	if a.mainWindow != nil {
 		if !a.settingsPreviewWasVisible {
 			a.state.Show()
@@ -720,8 +740,8 @@ func (a *application) closeSettingsPreview() {
 	if a.settingsWindow != nil {
 		a.settingsWindow.Hide()
 	}
-	a.previewOpacity.Set(float64(a.cfg.Opacity))
 	if a.mainWindow != nil {
+		a.mainWindow.SetAlwaysOnTop(true)
 		if !a.settingsPreviewWasVisible {
 			a.hideLauncher()
 		} else {
@@ -738,6 +758,14 @@ func (a *application) closeSettingsPreview() {
 	}
 	a.settingsPreviewWasVisible = false
 }
+
+func (a *application) resetAppearance() {
+	a.previewOpacity.Set(float64(a.cfg.Opacity))
+	a.previewTheme.Set(a.cfg.Theme)
+	a.previewBackground.Set(a.cfg.Background)
+	a.previewBorder.Set(a.cfg.Border)
+}
+
 func (a *application) beginSettings() {
 	a.watchDraft.Set(a.cfg.WatchFolder)
 	accel, _, err := acceleratorFromAHK(a.cfg.Hotkey)
@@ -757,7 +785,7 @@ func (a *application) beginSettings() {
 	}
 	a.autoUpdateDraft.Set(a.cfg.AutoUpdate)
 	a.scaleDraft.Set(a.cfg.Scale)
-	a.opacityDraft.Set(float64(a.cfg.Opacity))
+	a.resetAppearance()
 	if a.configErr != nil {
 		a.status.Set("Configuration could not be read: " + a.configErr.Error())
 	}
@@ -780,6 +808,9 @@ func showAtLabel(value int) string {
 }
 
 func (a *application) cancelSettings() {
+	if a.saving.Peek() {
+		return
+	}
 	a.beginSettings()
 	a.status.Set("")
 	a.closeSettingsPreview()

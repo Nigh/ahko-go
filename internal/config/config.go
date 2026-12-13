@@ -12,15 +12,16 @@ import (
 )
 
 type Config struct {
-	WatchFolder, Hotkey string
-	Fullscreen          bool
-	ShowAt              int
-	AutoStart           bool
-	AutoStartAdmin      bool
-	AutoUpdate          bool
-	Scale               float64
-	Opacity             uint8
-	Extra               map[string]map[string]string
+	WatchFolder, Hotkey       string
+	Fullscreen                bool
+	ShowAt                    int
+	AutoStart                 bool
+	AutoStartAdmin            bool
+	AutoUpdate                bool
+	Scale                     float64
+	Opacity                   uint8
+	Theme, Background, Border string
+	Extra                     map[string]map[string]string
 }
 
 type Hotkey struct {
@@ -29,7 +30,31 @@ type Hotkey struct {
 }
 
 func Defaults() Config {
-	return Config{Hotkey: "!q", ShowAt: 10, Scale: 1, Opacity: 86, Extra: map[string]map[string]string{}}
+	return Config{Hotkey: "!q", ShowAt: 10, Scale: 1, Opacity: 86, Theme: "simple", Extra: map[string]map[string]string{}}
+}
+
+func ValidateAppearance(theme, background, border string) error {
+	switch theme {
+	case "simple", "sakura", "neon", "cyberpunk", "ice", "starry", "blueprint", "magical", "tarot":
+	default:
+		return fmt.Errorf("unknown launcher theme %q", theme)
+	}
+	if err := validateColor(background); err != nil {
+		return err
+	}
+	return validateColor(border)
+}
+
+func validateColor(color string) error {
+	if color == "" {
+		return nil
+	}
+	if (len(color) == 7 || len(color) == 9) && color[0] == '#' {
+		if _, err := strconv.ParseUint(color[1:], 16, 32); err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("Use #RRGGBB or #RRGGBBAA, or leave blank for the default.")
 }
 
 func ParseHotkey(s string) (Hotkey, error) {
@@ -95,6 +120,13 @@ func (h Hotkey) AHK() string {
 	return b.String() + h.Key
 }
 
+var legacyThemes = map[string]struct{ fill, border string }{
+	"dark":   {},
+	"light":  {"#F7F9FD", "#7789A6"},
+	"ocean":  {"#0A2C45", "#4DC9F5"},
+	"forest": {"#14332A", "#79D19F"},
+}
+
 func Load(path string) (Config, error) {
 	data, err := os.Open(path)
 	if err != nil {
@@ -132,6 +164,16 @@ func Load(path string) (Config, error) {
 	if err := scanner.Err(); err != nil {
 		return Config{}, err
 	}
+	// Migrate old presets after reading overrides, regardless of INI key order.
+	if old, ok := legacyThemes[c.Theme]; ok {
+		c.Theme = "simple"
+		if c.Background == "" {
+			c.Background = old.fill
+		}
+		if c.Border == "" {
+			c.Border = old.border
+		}
+	}
 	return c, nil
 }
 
@@ -166,6 +208,18 @@ func (c *Config) set(section, key, value string) error {
 			err = fmt.Errorf("opacity out of range: %d", n)
 		}
 		c.Opacity = uint8(n)
+	case "settings.theme":
+		c.Theme = strings.ToLower(value)
+		if _, ok := legacyThemes[c.Theme]; ok {
+			return nil
+		}
+		return ValidateAppearance(c.Theme, "", "")
+	case "settings.background":
+		c.Background = value
+		return validateColor(value)
+	case "settings.border":
+		c.Border = value
+		return validateColor(value)
 	case "update.autoupdate":
 		c.AutoUpdate, err = boolean()
 	default:
@@ -178,11 +232,23 @@ func (c *Config) set(section, key, value string) error {
 }
 
 func Save(path string, c Config) error {
+	if err := ValidateAppearance(c.Theme, c.Background, c.Border); err != nil {
+		return err
+	}
 	sections := map[string]map[string]string{
-		"dir":      {"path": c.WatchFolder},
-		"hotkey":   {"key": c.Hotkey, "fullscreen": strconv.FormatBool(c.Fullscreen)},
-		"settings": {"showat": strconv.Itoa(c.ShowAt), "autostart": strconv.FormatBool(c.AutoStart), "autostart_admin": strconv.FormatBool(c.AutoStartAdmin), "scale": strconv.FormatFloat(c.Scale, 'f', -1, 64), "opacity": strconv.Itoa(int(c.Opacity))},
-		"update":   {"autoupdate": strconv.FormatBool(c.AutoUpdate)},
+		"dir":    {"path": c.WatchFolder},
+		"hotkey": {"key": c.Hotkey, "fullscreen": strconv.FormatBool(c.Fullscreen)},
+		"settings": {
+			"showat":          strconv.Itoa(c.ShowAt),
+			"autostart":       strconv.FormatBool(c.AutoStart),
+			"autostart_admin": strconv.FormatBool(c.AutoStartAdmin),
+			"scale":           strconv.FormatFloat(c.Scale, 'f', -1, 64),
+			"opacity":         strconv.Itoa(int(c.Opacity)),
+			"theme":           c.Theme,
+			"background":      c.Background,
+			"border":          c.Border,
+		},
+		"update": {"autoupdate": strconv.FormatBool(c.AutoUpdate)},
 	}
 	extraNames := make([]string, 0, len(c.Extra))
 	for section := range c.Extra {
@@ -257,7 +323,8 @@ func Save(path string, c Config) error {
 
 func known(section, key string) bool {
 	switch strings.ToLower(section + "." + key) {
-	case "dir.path", "hotkey.key", "hotkey.fullscreen", "settings.showat", "settings.autostart", "settings.autostart_admin", "settings.scale", "settings.opacity", "update.autoupdate":
+	case "dir.path", "hotkey.key", "hotkey.fullscreen", "settings.showat", "settings.autostart", "settings.autostart_admin",
+		"settings.scale", "settings.opacity", "settings.theme", "settings.background", "settings.border", "update.autoupdate":
 		return true
 	default:
 		return false
