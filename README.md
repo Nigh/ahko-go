@@ -40,6 +40,8 @@ The launcher scans two levels only. Root folders with launch targets become cate
 
 The launcher shows at most 16 targets per page. Default keys follow `1 2 3 q w e a s d 4 r f z x c v`. Prefix a name with `[q]` to request a key. Explicit keys take priority; duplicate requests get deterministic automatic keys. Items sort by name, case-insensitively.
 
+Use `+` or `-` inside the leading brackets to set launch privileges. `[q+]Tool.lnk` requests administrator rights through Windows UAC unless ahko is already elevated. `[-q]Tool.lnk` starts from a standard user process even when ahko is elevated. If Windows cannot provide a standard user token, ahko reports an error instead of launching as administrator. Without either sign, the item uses ahko's privileges. `[+]` and `[-]` use automatic keys. If both signs appear, `-` wins. Windows still handles shortcut arguments, working directories, and any separate elevation request from the target itself.
+
 ## Controls
 
 - Default global shortcut: `Alt+Q`. Settings supports Ctrl, Alt, Shift, Windows, A–Z, 0–9, and F1–F12.

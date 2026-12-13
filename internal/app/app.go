@@ -575,9 +575,9 @@ func (a *application) activate(item scanner.Item) {
 		}
 	}
 	a.hideLauncher()
-	path, name := item.Path, item.Name
+	path, name, privilege := item.Path, item.Name, item.Privilege
 	go func() {
-		if err := windows.Launch(path, false); err != nil {
+		if err := windows.Launch(path, privilege); err != nil {
 			a.mainWindow.Update(func() { a.showLaunchError(name, err) })
 		}
 	}()
