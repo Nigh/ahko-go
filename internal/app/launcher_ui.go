@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 )
 
 func (a *application) launcherView() {
+	a.colors = ui.NewMemo(a.palette)
 	ui.Current().Root().Style(s.Background(s.Transparent))
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent)).Children(func() {
 		a.headerButton()
@@ -24,12 +26,7 @@ func (a *application) launcherView() {
 }
 
 func (a *application) headerButton() {
-	ui.Box().Style(a.scaledPosition(18, 12, 128, titleHeight), s.Radius(10),
-		s.Background(s.RGB(27, 30, 38).Alpha(0.84)),
-		s.Hover(s.Background(s.RGB(50, 56, 69).Alpha(0.94))),
-		s.Pressed(s.Background(s.RGB(19, 22, 29).Alpha(0.96))),
-		s.Padding(10, 8), s.Justify(s.Center), s.Align(s.Center),
-	).Role(ui.RoleButton).Label(a.title).OnClick(func() {
+	ui.Box().Group().Style(a.headerStyle(0)).Role(ui.RoleButton).Label(a.title).OnClick(func() {
 		if a.state.Category >= 0 {
 			a.state.Back()
 			a.refreshPage()
@@ -38,19 +35,76 @@ func (a *application) headerButton() {
 			a.hideLauncher()
 		}
 	}).Children(func() {
-		ui.Text(a.title).Style(s.SingleLine(true), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.RGB(246, 248, 252)))
+		a.themeArt()
+		ui.Text(a.title).Style(a.cardLabel(), s.SingleLine(true))
 	})
 }
 
 func (a *application) moreButton() {
-	ui.Box().Style(a.scaledPosition(154, 12, 128, titleHeight), s.Radius(10),
-		s.Background(s.RGB(27, 30, 38).Alpha(0.84)),
-		s.Hover(s.Background(s.RGB(50, 56, 69).Alpha(0.94))),
-		s.Pressed(s.Background(s.RGB(19, 22, 29).Alpha(0.96))),
-		s.Align(s.Center), s.Justify(s.Center),
-	).Role(ui.RoleButton).Label("More menu").OnClick(a.showMoreMenu).Children(func() {
-		ui.Text("More").Style(s.FontSize(12), s.TextColor(s.RGB(246, 248, 252)))
+	ui.Box().Group().Style(a.headerStyle(1)).Role(ui.RoleButton).Label("More menu").OnClick(a.showMoreMenu).Children(func() {
+		a.themeArt()
+		ui.Text("More").Style(a.cardLabel())
 	})
+}
+
+func (a *application) headerStyle(column int) s.Attr {
+	return s.Of(a.scaledPosition(float64(gridX+column*stepX), titleY, cardWidth, titleHeight),
+		a.cardStyle(), s.Justify(s.Center), s.Align(s.Center))
+}
+
+type cardPalette struct {
+	background, border, text s.Color
+	radius                   float32
+}
+
+func (a *application) palette() cardPalette {
+	theme := a.previewTheme.Get()
+	p := themePalette(theme)
+	if theme == "simple" {
+		if raw := a.previewBackground.Get(); raw != "" {
+			p.background, _ = s.ParseHex(raw)
+		}
+		if raw := a.previewBorder.Get(); raw != "" {
+			p.border, _ = s.ParseHex(raw)
+		}
+	}
+	c := p.background
+	// Choose the higher-contrast foreground for arbitrary sRGB fills.
+	linear := func(channel uint8) float64 {
+		v := float64(channel) / 255
+		if v <= 0.04045 {
+			return v / 12.92
+		}
+		return math.Pow((v+0.055)/1.055, 2.4)
+	}
+	if 0.2126*linear(c.R)+0.7152*linear(c.G)+0.0722*linear(c.B) > 0.179 {
+		p.text = s.RGB(0, 0, 0)
+	} else {
+		p.text = s.RGB(255, 255, 255)
+	}
+	return p
+}
+
+func (a *application) cardStyle() s.Attr {
+	return s.Of(s.Padding(5), s.Dynamic(func() s.Attr {
+		if a.previewTheme.Get() != "simple" {
+			return s.Background(s.Transparent)
+		}
+		p := a.colors.Get()
+		alpha := float32(a.previewOpacity.Get()) / 100
+		return s.Of(s.Radius(p.radius*float32(a.visualScale.Get())), s.BorderWidth(1), s.BorderColor(p.border),
+			s.Background(p.background.Alpha(alpha)),
+			s.Hover(s.Background(p.background.Mix(p.text, 0.1).Alpha(min(1, alpha+0.1)))),
+			s.Pressed(s.Background(p.background.Mix(p.border, 0.25).Alpha(0.97))))
+	}))
+}
+
+func (a *application) cardText() s.Attr {
+	return s.Dynamic(func() s.Attr { return s.TextColor(a.colors.Get().text) })
+}
+
+func (a *application) cardLabel() s.Attr {
+	return s.Of(a.cardText(), s.FontSize(13), s.FontWeight(s.Bold), s.TextAlign(s.Center))
 }
 
 func (a *application) launcherTile(item scanner.Item) {
@@ -60,22 +114,17 @@ func (a *application) launcherTile(item scanner.Item) {
 	}
 	sig := a.iconFor(item)
 	scaleStyle := a.scaledPosition(gridX+place.X*stepX, gridY+place.Y*stepY, cardWidth, cardHeight)
-	ui.Box().Style(scaleStyle, s.Radius(12), s.Padding(5),
-		s.Dynamic(func() s.Attr {
-			alpha := float32(a.previewOpacity.Get()) / 100
-			return s.Of(
-				s.Background(s.RGB(28, 31, 39).Alpha(alpha)),
-				s.Hover(s.Background(s.RGB(47, 54, 67).Alpha(min(1, alpha+0.1)))),
-			)
-		}),
-		s.BorderColor(s.RGB(116, 126, 144).Alpha(0.48)), s.BorderWidth(1),
-		s.Pressed(s.Background(s.RGB(17, 20, 27).Alpha(0.97))),
-	).Role(ui.RoleButton).Label(fmt.Sprintf("%s, key %s", item.Name, strings.ToUpper(item.Key))).OnClick(func() {
+	ui.Box().Group().Style(scaleStyle, a.cardStyle()).Role(ui.RoleButton).Label(fmt.Sprintf("%s, key %s", item.Name, strings.ToUpper(item.Key))).OnClick(func() {
 		a.activate(item)
 	}).Children(func() {
+		a.themeArt()
 		ui.Text(strings.ToUpper(item.Key)).Style(
-			s.Position(s.Absolute), s.Top(5), s.Left(7), s.FontSize(10),
-			s.FontWeight(s.Semibold), s.TextColor(s.RGB(205, 211, 221)),
+			s.Position(s.Absolute), s.Dynamic(func() s.Attr {
+				scale := float32(a.visualScale.Get())
+				x, y := shortcutInset(a.previewTheme.Get())
+				return s.Of(s.Top(y*scale), s.Left(x*scale), s.FontSize(10*scale))
+			}),
+			s.FontWeight(s.Semibold), a.cardText(),
 		)
 		ui.Show(func() bool { return sig.Get() != nil }, func() {
 			ui.Image(sig.Get()).Style(a.scaledPosition(36, 18, 56, 56))
@@ -83,12 +132,11 @@ func (a *application) launcherTile(item scanner.Item) {
 		ui.Show(func() bool { return sig.Get() == nil }, func() {
 			ui.Text(iconFallback(item)).Style(a.scaledPosition(36, 18, 56, 56),
 				s.Align(s.Center), s.Justify(s.Center), s.TextAlign(s.Center),
-				s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.RGB(185, 194, 208)))
+				s.FontSize(12), s.FontWeight(s.Semibold), a.cardText())
 		})
 		ui.Text(visibleItemName(item.Name)).Style(
 			s.Position(s.Absolute), s.Left(5), s.Right(5), s.Bottom(4), s.Height(38),
-			s.FontSize(13), s.FontWeight(s.Bold), s.MaxLines(2),
-			s.TextColor(s.RGB(244, 246, 250)), s.TextAlign(s.Center),
+			a.cardLabel(), s.MaxLines(2),
 		).TooltipTruncated()
 	})
 }
@@ -174,13 +222,16 @@ func iconPixelSize() int {
 }
 
 func (a *application) updateInputRegion() {
-	if a.mainWindow == nil || !a.state.Visible {
+	if a.mainWindow == nil || !a.state.Visible || (a.settingsWindow != nil && a.settingsWindow.IsVisible()) {
 		return
 	}
 	scale := a.visualScale.Peek()
-	regions := []mygo.Rectangle{
-		{X: int(18 * scale), Y: int(12 * scale), Width: int(128 * scale), Height: int(titleHeight * scale)},
-		{X: int(154 * scale), Y: int(12 * scale), Width: int(128 * scale), Height: int(titleHeight * scale)},
+	regions := make([]mygo.Rectangle, 2, 2+len(a.visibleItems.Peek()))
+	for column := range regions {
+		regions[column] = mygo.Rectangle{
+			X: int(float64(gridX+column*stepX) * scale), Y: int(titleY * scale),
+			Width: int(cardWidth * scale), Height: int(titleHeight * scale),
+		}
 	}
 	for _, item := range a.visibleItems.Peek() {
 		place, ok := itemPosition(item.Key)
