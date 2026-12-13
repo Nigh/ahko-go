@@ -216,17 +216,15 @@ func inputHookProc(code, wp uintptr, lp unsafe.Pointer) uintptr {
 		if queue := activeHookEvents.Load(); queue != nil {
 			var event InputEvent
 			switch uint32(wp) {
-			case wmKeyDown, wmSysKeyDown:
+			case wmKeyDown, wmSysKeyDown, wmKeyUp, wmSysKeyUp:
 				event.RootWindow = rootForeground()
 				event.Key = (*lowLevelKeyboard)(lp).VK
+				event.KeyUp = uint32(wp) == wmKeyUp || uint32(wp) == wmSysKeyUp
 				event.Modifiers = modifierState()
 				sendHookEvent(queue, event)
-			case wmKeyUp, wmSysKeyUp:
-				event.RootWindow = rootForeground()
-				event.Key = (*lowLevelKeyboard)(lp).VK
-				event.KeyUp = true
-				event.Modifiers = modifierState()
-				sendHookEvent(queue, event)
+				if shouldSuppressKeyboardMessage(uint32(wp)) {
+					return uintptr(1)
+				}
 			case wmLButtonDown, wmRButtonDown, wmMButtonDown, wmXButtonDown:
 				event.RootWindow = rootForeground()
 				event.Mouse = true
@@ -238,6 +236,11 @@ func inputHookProc(code, wp uintptr, lp unsafe.Pointer) uintptr {
 	}
 	result, _, _ := proc(user32, "CallNextHookEx").Call(0, code, wp, uintptr(lp))
 	return result
+}
+
+// Passing releases lets Windows clear keys pressed before the hook started.
+func shouldSuppressKeyboardMessage(message uint32) bool {
+	return message == wmKeyDown || message == wmSysKeyDown
 }
 
 func sendHookEvent(queue *hookEventQueue, event InputEvent) {

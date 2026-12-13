@@ -10,7 +10,7 @@ func (a *application) createTray() {
 	a.menu = mygo.NewMenu([]*mygo.MenuItem{
 		{Label: meta.Name + " " + meta.Version, Disabled: true},
 		mygo.Separator(),
-		{Label: "Setup", Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
+		{Label: "Setup", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
 		{Label: "GitHub", Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(meta.Repository) }},
 		{Label: "Donate", Click: func(*mygo.MenuItem, *mygo.Window) { _ = mygo.Shell.OpenPath(meta.Donate) }},
 		mygo.Separator(),

@@ -6,28 +6,45 @@ import (
 	"strings"
 
 	"github.com/Nigh/ahko-go/internal/meta"
+	"github.com/Nigh/ahko-go/internal/platform/windows"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func (a *application) settingsView() {
+	ui.Watch(func() float64 { return a.scaleDraft.Get() }, func(scale, _ float64) {
+		if a.settingsWindow != nil && a.settingsWindow.IsVisible() {
+			_, foregroundID := windows.Foreground()
+			a.positionLauncherAtScale(foregroundID, scale)
+		}
+	})
+	ui.Watch(func() float64 { return a.opacityDraft.Get() }, func(opacity, _ float64) {
+		if a.settingsWindow != nil && a.settingsWindow.IsVisible() {
+			a.previewOpacity.Set(opacity)
+		}
+	})
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(22), s.Gap(12)).Children(func() {
 		ui.Text("ahko Settings").Style(s.FontSize(21), s.FontWeight(s.Semibold))
-		ui.Text("Watch Folder").Style(s.FontSize(12), s.FontWeight(s.Semibold))
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.TextInput(a.watchDraft).Placeholder("Choose a folder containing shortcuts and files").Label("Watch Folder").Style(s.Grow(1))
-			ui.Button("Browse…").OnClick(a.browseWatchFolder)
-		})
+		ui.Field("Watch Folder", func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.TextInput(a.watchDraft).Placeholder("Choose a folder containing shortcuts and files").Style(s.Grow(1))
+				ui.Button("Browse…").OnClick(a.browseWatchFolder)
+			})
+		}).Description("Folder scanned for shortcuts, files, and category folders.")
 
-		ui.ShortcutRecorder(a.shortcutDraft).OnRecording(a.shortcutRecording).Label("Global shortcut").Validate(func(shortcut ui.KeyShortcut) error {
-			if _, err := ahkFromAccelerator(shortcut.Accelerator()); err != nil {
-				return errors.New("Use A–Z, 0–9, or F1–F12.")
-			}
-			return nil
-		}).Disabled(func() bool { return a.saving.Get() })
+		ui.Field("Global shortcut", func() {
+			ui.ShortcutRecorder(a.shortcutDraft).OnRecording(a.shortcutRecording).Validate(func(shortcut ui.KeyShortcut) error {
+				if _, err := ahkFromAccelerator(shortcut.Accelerator()); err != nil {
+					return errors.New("Use A–Z, 0–9, or F1–F12.")
+				}
+				return nil
+			}).Disabled(func() bool { return a.saving.Get() })
+		}).Description("Shortcut that opens or closes the launcher.")
 
-		ui.Select(a.showAtDraft, showAtOptions()).Label("Show on display")
+		ui.Field("Show on display", func() {
+			ui.Select(a.showAtDraft, showAtOptions())
+		}).Description("Selects the display used when launcher opens.")
 		ui.Checkbox(a.fullscreenDraft, "Allow launch during full screen")
 		ui.Checkbox(a.autoStartDraft, "Start with Windows").Disabled(func() bool {
 			return a.saving.Get() || !a.startupReady.Get()
@@ -43,8 +60,18 @@ func (a *application) settingsView() {
 		})
 
 		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.TextInput(a.scaleDraft).Label("Launcher scale (0.5–2)").Style(s.Grow(1))
-			ui.TextInput(a.opacityDraft).Label("Card opacity (1–100%)").Style(s.Grow(1))
+			ui.Field("Launcher scale", func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.StepSlider(a.scaleDraft, 0.5, 2, 0.01).Style(s.Grow(1))
+					ui.NumberInput(a.scaleDraft, 0.5, 2, 0.01).Style(s.Width(100))
+				})
+			}).Description("Changes launcher size from 0.5 to 2; preview updates immediately.").Style(s.Grow(1))
+			ui.Field("Card opacity", func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.StepSlider(a.opacityDraft, 1, 100, 1).Style(s.Grow(1))
+					ui.NumberInput(a.opacityDraft, 1, 100, 1).Style(s.Width(100))
+				})
+			}).Description("Changes card opacity from 1% to 100%; preview updates immediately.").Style(s.Grow(1))
 		})
 
 		ui.Text(fmt.Sprintf("Version %s", meta.Version)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))

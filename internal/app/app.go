@@ -21,9 +21,9 @@ import (
 
 const (
 	cardWidth   = 128
-	cardHeight  = 104
+	cardHeight  = 128
 	stepX       = 136
-	stepY       = 116
+	stepY       = 136
 	gridX       = 18
 	gridY       = 78
 	titleHeight = 38
@@ -32,45 +32,46 @@ const (
 )
 
 type application struct {
-	configMu            sync.Mutex
-	cfg                 config.Config
-	configPath          string
-	exePath             string
-	rootItems           []scanner.Item
-	state               launcher.State
-	keyEdges            launcher.KeyEdges
-	mainWindow          *mygo.Window
-	settingsWindow      *mygo.Window
-	tray                *mygo.Tray
-	menu                *mygo.Menu
-	hotkeyAccel         string
-	hotkeySpec          config.Hotkey
-	hookStop            func()
-	reloadID            uint64
-	quitting            bool
-	firstRun            bool
-	configErr           error
-	startupReady        *ui.Signal[bool]
-	startupLoadID       uint64
-	startupOn           bool
-	startupAdmin        bool
-	updateBusy          bool
-	visualScale         *ui.Signal[float64]
-	visibleItems        *ui.Signal[[]scanner.Item]
-	title               *ui.Signal[string]
-	status              *ui.Signal[string]
-	watchDraft          *ui.Signal[string]
-	shortcutDraft       *ui.Signal[ui.KeyShortcut]
-	showAtDraft         *ui.Signal[string]
-	fullscreenDraft     *ui.Signal[bool]
-	autoStartDraft      *ui.Signal[bool]
-	autoStartAdminDraft *ui.Signal[bool]
-	autoUpdateDraft     *ui.Signal[bool]
-	scaleDraft          *ui.Signal[string]
-	opacityDraft        *ui.Signal[string]
-	saving              *ui.Signal[bool]
-	iconSignals         map[string]*ui.Signal[*ui.Bitmap]
-	iconLoading         map[string]bool
+	configMu                  sync.Mutex
+	cfg                       config.Config
+	configPath                string
+	exePath                   string
+	rootItems                 []scanner.Item
+	state                     launcher.State
+	keyEdges                  launcher.KeyEdges
+	mainWindow                *mygo.Window
+	settingsWindow            *mygo.Window
+	tray                      *mygo.Tray
+	menu                      *mygo.Menu
+	hotkeyAccel               string
+	hotkeySpec                config.Hotkey
+	hookStop                  func()
+	reloadID                  uint64
+	quitting                  bool
+	firstRun                  bool
+	settingsPreviewWasVisible bool
+	configErr                 error
+	startupReady              *ui.Signal[bool]
+	startupLoadID             uint64
+	startupOn                 bool
+	startupAdmin              bool
+	updateBusy                bool
+	visualScale               *ui.Signal[float64]
+	visibleItems              *ui.Signal[[]scanner.Item]
+	title                     *ui.Signal[string]
+	status                    *ui.Signal[string]
+	watchDraft                *ui.Signal[string]
+	shortcutDraft             *ui.Signal[ui.KeyShortcut]
+	showAtDraft               *ui.Signal[string]
+	fullscreenDraft           *ui.Signal[bool]
+	autoStartDraft            *ui.Signal[bool]
+	autoStartAdminDraft       *ui.Signal[bool]
+	autoUpdateDraft           *ui.Signal[bool]
+	scaleDraft                *ui.Signal[float64]
+	opacityDraft              *ui.Signal[float64]
+	previewOpacity            *ui.Signal[float64]
+	saving                    *ui.Signal[bool]
+	iconSignals               map[string]*ui.Signal[*ui.Bitmap]
 }
 
 func Run() error {
@@ -98,11 +99,11 @@ func newApplication() *application {
 		autoStartAdminDraft: ui.NewSignal(false),
 		startupReady:        ui.NewSignal(false),
 		autoUpdateDraft:     ui.NewSignal(false),
-		scaleDraft:          ui.NewSignal("1"),
-		opacityDraft:        ui.NewSignal("86"),
+		scaleDraft:          ui.NewSignal(1.0),
+		opacityDraft:        ui.NewSignal(86.0),
+		previewOpacity:      ui.NewSignal(float64(config.Defaults().Opacity)),
 		saving:              ui.NewSignal(false),
 		iconSignals:         make(map[string]*ui.Signal[*ui.Bitmap]),
-		iconLoading:         make(map[string]bool),
 	}
 }
 
@@ -150,7 +151,7 @@ func (a *application) start() {
 			return
 		}
 		e.PreventDefault()
-		a.settingsWindow.Hide()
+		a.cancelSettings()
 	})
 	a.registerCurrentHotkey()
 	a.createTray()
@@ -252,6 +253,9 @@ func ahkFromAccelerator(accel string) (string, error) {
 }
 
 func (a *application) onHotkey() {
+	if a.settingsWindow != nil && a.settingsWindow.IsVisible() {
+		return
+	}
 	if a.state.Visible {
 		a.hideLauncher()
 		return
@@ -271,6 +275,7 @@ func (a *application) reload(initial bool) {
 	}
 	a.reloadID++
 	id, path := a.reloadID, a.configPath
+	iconSize := iconPixelSize()
 	go func() {
 		cfg, err := config.Load(path)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -289,11 +294,15 @@ func (a *application) reload(initial bool) {
 			cfg.AutoStartAdmin = false
 		}
 		var items []scanner.Item
+		var icons map[string]*ui.Bitmap
 		var scanErr error
 		if cfg.WatchFolder == "" {
 			scanErr = errors.New("Watch Folder is not configured")
 		} else {
 			items, scanErr = scanner.Scan(cfg.WatchFolder)
+			if scanErr == nil {
+				icons = preloadIcons(items, iconSize)
+			}
 		}
 		a.mainWindow.Update(func() {
 			if id != a.reloadID {
@@ -310,10 +319,12 @@ func (a *application) reload(initial bool) {
 				return
 			}
 			a.rootItems = items
+			a.iconSignals = make(map[string]*ui.Signal[*ui.Bitmap], len(icons))
+			for path, bitmap := range icons {
+				a.iconSignals[path] = ui.NewSignal(bitmap)
+			}
 			a.state.Category = -1
 			a.refreshPage()
-			a.iconSignals = make(map[string]*ui.Signal[*ui.Bitmap])
-			a.iconLoading = make(map[string]bool)
 			if scanErr != nil {
 				a.status.Set(scanErr.Error())
 				if initial || cfg.WatchFolder != "" {
@@ -377,17 +388,21 @@ func (a *application) hideLauncher() {
 	if a.state.Visible {
 		a.state.Escape()
 	}
-	if a.mainWindow != nil {
-		a.mainWindow.Hide()
-	}
 	if a.hookStop != nil {
 		a.hookStop()
 		a.hookStop = nil
+	}
+	if a.mainWindow != nil {
+		a.mainWindow.Hide()
 	}
 	a.keyEdges = launcher.KeyEdges{}
 }
 
 func (a *application) positionLauncher(foregroundID int64) bool {
+	return a.positionLauncherAtScale(foregroundID, a.cfg.Scale)
+}
+
+func (a *application) positionLauncherAtScale(foregroundID int64, requestedScale float64) bool {
 	displays := mygo.Screen.Displays()
 	if len(displays) == 0 {
 		a.status.Set("No display is available.")
@@ -420,7 +435,7 @@ func (a *application) positionLauncher(foregroundID int64) bool {
 	if area.Width <= 0 || area.Height <= 0 {
 		area = d.Bounds
 	}
-	scale := launcher.LauncherScale(launcher.Rect{Width: area.Width, Height: area.Height}, a.cfg.Scale)
+	scale := launcher.LauncherScale(launcher.Rect{Width: area.Width, Height: area.Height}, requestedScale)
 	width := int(float64(launcher.LauncherBaseWidth) * scale)
 	height := int(float64(launcher.LauncherBaseHeight) * scale)
 	x := area.X + (area.Width-width)/2
@@ -435,8 +450,6 @@ func (a *application) displaysChanged() {
 	if a.mainWindow == nil {
 		return
 	}
-	a.iconSignals = make(map[string]*ui.Signal[*ui.Bitmap])
-	a.iconLoading = make(map[string]bool)
 	if a.state.Visible {
 		_, foregroundID := windows.Foreground()
 		if !a.positionLauncher(foregroundID) {
@@ -462,7 +475,7 @@ func (a *application) startHooks() {
 }
 
 func (a *application) handleInput(event windows.InputEvent) {
-	if !a.state.Visible {
+	if a.settingsWindow != nil && a.settingsWindow.IsVisible() || !a.state.Visible {
 		return
 	}
 	if event.Mouse {
@@ -628,13 +641,13 @@ func (a *application) saveSettings() {
 		a.status.Set(err.Error())
 		return
 	}
-	scale, err := strconv.ParseFloat(strings.TrimSpace(a.scaleDraft.Get()), 64)
-	if err != nil || math.IsNaN(scale) || math.IsInf(scale, 0) || scale < 0.5 || scale > 2 {
+	scale := a.scaleDraft.Get()
+	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale < 0.5 || scale > 2 {
 		a.status.Set("Scale must be between 0.5 and 2.")
 		return
 	}
-	opacity, err := strconv.Atoi(strings.TrimSpace(a.opacityDraft.Get()))
-	if err != nil || opacity < 1 || opacity > 100 {
+	opacity := a.opacityDraft.Get()
+	if math.IsNaN(opacity) || math.IsInf(opacity, 0) || math.Trunc(opacity) != opacity || opacity < 1 || opacity > 100 {
 		a.status.Set("Opacity must be between 1 and 100.")
 		return
 	}
@@ -665,20 +678,65 @@ func parseShowAt(value string) (int, error) {
 	return n, nil
 }
 
-func (a *application) openSettings() {
-	a.hideLauncher()
-	a.beginSettings()
-	a.settingsWindow.Show()
-	a.loadStartupStatus()
-}
-
 func (a *application) showSettings() {
 	if a.settingsWindow == nil {
 		return
 	}
+	if a.settingsWindow.IsVisible() {
+		a.settingsWindow.Show()
+		return
+	}
+	a.settingsPreviewWasVisible = a.state.Visible
 	a.beginSettings()
+	if a.mainWindow != nil {
+		a.mainWindow.SetInputRegion([]mygo.Rectangle{})
+	}
+	if a.hookStop != nil {
+		a.hookStop()
+		a.hookStop = nil
+	}
+	a.previewOpacity.Set(float64(a.cfg.Opacity))
+	if a.mainWindow != nil {
+		if !a.settingsPreviewWasVisible {
+			a.state.Show()
+			a.keyEdges = launcher.KeyEdges{}
+			a.refreshPage()
+		}
+		_, foregroundID := windows.Foreground()
+		if !a.positionLauncherAtScale(foregroundID, a.cfg.Scale) {
+			if !a.settingsPreviewWasVisible {
+				a.state.Escape()
+			}
+			a.mainWindow.Hide()
+		} else if !a.settingsPreviewWasVisible {
+			a.mainWindow.ShowInactive()
+		}
+	}
 	a.settingsWindow.Show()
 	a.loadStartupStatus()
+}
+
+func (a *application) closeSettingsPreview() {
+	if a.settingsWindow != nil {
+		a.settingsWindow.Hide()
+	}
+	a.previewOpacity.Set(float64(a.cfg.Opacity))
+	if a.mainWindow != nil {
+		if !a.settingsPreviewWasVisible {
+			a.hideLauncher()
+		} else {
+			a.state.Show()
+			_, foregroundID := windows.Foreground()
+			if !a.positionLauncherAtScale(foregroundID, a.cfg.Scale) {
+				a.hideLauncher()
+			} else {
+				a.mainWindow.ShowInactive()
+				a.updateInputRegion()
+				a.startHooks()
+			}
+		}
+	}
+	a.settingsPreviewWasVisible = false
 }
 func (a *application) beginSettings() {
 	a.watchDraft.Set(a.cfg.WatchFolder)
@@ -698,8 +756,8 @@ func (a *application) beginSettings() {
 		a.autoStartAdminDraft.Set(a.startupAdmin)
 	}
 	a.autoUpdateDraft.Set(a.cfg.AutoUpdate)
-	a.scaleDraft.Set(strconv.FormatFloat(a.cfg.Scale, 'f', -1, 64))
-	a.opacityDraft.Set(strconv.Itoa(int(a.cfg.Opacity)))
+	a.scaleDraft.Set(a.cfg.Scale)
+	a.opacityDraft.Set(float64(a.cfg.Opacity))
 	if a.configErr != nil {
 		a.status.Set("Configuration could not be read: " + a.configErr.Error())
 	}
@@ -724,9 +782,7 @@ func showAtLabel(value int) string {
 func (a *application) cancelSettings() {
 	a.beginSettings()
 	a.status.Set("")
-	if a.settingsWindow != nil {
-		a.settingsWindow.Hide()
-	}
+	a.closeSettingsPreview()
 }
 
 func (a *application) reloadTray() { a.reload(false) }
