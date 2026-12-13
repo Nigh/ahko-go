@@ -24,7 +24,7 @@ func (a *application) launcherView() {
 }
 
 func (a *application) headerButton() {
-	ui.Box().Style(a.scaledPosition(18, 12, 240, titleHeight), s.Radius(10),
+	ui.Box().Style(a.scaledPosition(18, 12, 128, titleHeight), s.Radius(10),
 		s.Background(s.RGB(27, 30, 38).Alpha(0.84)),
 		s.Hover(s.Background(s.RGB(50, 56, 69).Alpha(0.94))),
 		s.Pressed(s.Background(s.RGB(19, 22, 29).Alpha(0.96))),
@@ -35,7 +35,7 @@ func (a *application) headerButton() {
 			a.refreshPage()
 			a.updateInputRegion()
 		} else {
-			a.openSettings()
+			a.hideLauncher()
 		}
 	}).Children(func() {
 		ui.Text(a.title).Style(s.SingleLine(true), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.RGB(246, 248, 252)))
@@ -43,7 +43,7 @@ func (a *application) headerButton() {
 }
 
 func (a *application) moreButton() {
-	ui.Box().Style(a.scaledPosition(720, 12, 66, titleHeight), s.Radius(10),
+	ui.Box().Style(a.scaledPosition(154, 12, 128, titleHeight), s.Radius(10),
 		s.Background(s.RGB(27, 30, 38).Alpha(0.84)),
 		s.Hover(s.Background(s.RGB(50, 56, 69).Alpha(0.94))),
 		s.Pressed(s.Background(s.RGB(19, 22, 29).Alpha(0.96))),
@@ -60,11 +60,15 @@ func (a *application) launcherTile(item scanner.Item) {
 	}
 	sig := a.iconFor(item)
 	scaleStyle := a.scaledPosition(gridX+place.X*stepX, gridY+place.Y*stepY, cardWidth, cardHeight)
-	alpha := float32(a.cfg.Opacity) / 100
 	ui.Box().Style(scaleStyle, s.Radius(12), s.Padding(5),
-		s.Background(s.RGB(28, 31, 39).Alpha(alpha)),
+		s.Dynamic(func() s.Attr {
+			alpha := float32(a.previewOpacity.Get()) / 100
+			return s.Of(
+				s.Background(s.RGB(28, 31, 39).Alpha(alpha)),
+				s.Hover(s.Background(s.RGB(47, 54, 67).Alpha(min(1, alpha+0.1)))),
+			)
+		}),
 		s.BorderColor(s.RGB(116, 126, 144).Alpha(0.48)), s.BorderWidth(1),
-		s.Hover(s.Background(s.RGB(47, 54, 67).Alpha(min(1, alpha+0.1)))),
 		s.Pressed(s.Background(s.RGB(17, 20, 27).Alpha(0.97))),
 	).Role(ui.RoleButton).Label(fmt.Sprintf("%s, key %s", item.Name, strings.ToUpper(item.Key))).OnClick(func() {
 		a.activate(item)
@@ -74,17 +78,27 @@ func (a *application) launcherTile(item scanner.Item) {
 			s.FontWeight(s.Semibold), s.TextColor(s.RGB(205, 211, 221)),
 		)
 		ui.Show(func() bool { return sig.Get() != nil }, func() {
-			ui.Image(sig.Get()).Style(s.Position(s.Absolute), s.Top(19), s.Left(0), s.Width(44), s.Height(44))
+			ui.Image(sig.Get()).Style(a.scaledPosition(36, 18, 56, 56))
 		})
 		ui.Show(func() bool { return sig.Get() == nil }, func() {
-			ui.Text(iconFallback(item)).Style(s.Position(s.Absolute), s.Top(28), s.Left(0), s.Width(44), s.Height(24),
-				s.Align(s.Center), s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(s.RGB(185, 194, 208)))
+			ui.Text(iconFallback(item)).Style(a.scaledPosition(36, 18, 56, 56),
+				s.Align(s.Center), s.Justify(s.Center), s.TextAlign(s.Center),
+				s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.RGB(185, 194, 208)))
 		})
-		ui.Text(item.Name).Style(
-			s.Position(s.Absolute), s.Left(5), s.Right(5), s.Bottom(6), s.FontSize(11),
-			s.SingleLine(true), s.TextColor(s.RGB(244, 246, 250)), s.Align(s.Center),
+		ui.Text(visibleItemName(item.Name)).Style(
+			s.Position(s.Absolute), s.Left(5), s.Right(5), s.Bottom(4), s.Height(38),
+			s.FontSize(13), s.FontWeight(s.Bold), s.MaxLines(2),
+			s.TextColor(s.RGB(244, 246, 250)), s.TextAlign(s.Center),
 		).TooltipTruncated()
 	})
+}
+
+func visibleItemName(name string) string {
+	ext := filepath.Ext(name)
+	if ext == "" || ext == name {
+		return name
+	}
+	return strings.TrimSuffix(name, ext)
 }
 
 func (a *application) scaledPosition(x, y, width, height float64) s.Attr {
@@ -117,36 +131,37 @@ func iconFallback(item scanner.Item) string {
 	return strings.ToUpper(ext)
 }
 
+func preloadIcons(items []scanner.Item, size int) map[string]*ui.Bitmap {
+	icons := make(map[string]*ui.Bitmap)
+	load := func(item scanner.Item) {
+		var data []byte
+		if item.Icon != "" {
+			data, _ = os.ReadFile(item.Icon)
+		}
+		if len(data) == 0 {
+			data, _ = windows.FileIcon(item.Path, size)
+		}
+		if len(data) > 0 {
+			icons[item.Path], _ = ui.DecodeBitmap(data)
+		} else {
+			icons[item.Path] = nil
+		}
+	}
+	for _, item := range items {
+		load(item)
+		for _, child := range item.Children {
+			load(child)
+		}
+	}
+	return icons
+}
+
 func (a *application) iconFor(item scanner.Item) *ui.Signal[*ui.Bitmap] {
 	sig := a.iconSignals[item.Path]
 	if sig == nil {
 		sig = ui.NewSignal[*ui.Bitmap](nil)
 		a.iconSignals[item.Path] = sig
 	}
-	if a.iconLoading[item.Path] {
-		return sig
-	}
-	a.iconLoading[item.Path] = true
-	path, custom := item.Path, item.Icon
-	size := iconPixelSize()
-	go func() {
-		var data []byte
-		if custom != "" {
-			data, _ = os.ReadFile(custom)
-		}
-		if len(data) == 0 {
-			data, _ = windows.FileIcon(path, size)
-		}
-		var bitmap *ui.Bitmap
-		if len(data) > 0 {
-			bitmap, _ = ui.DecodeBitmap(data)
-		}
-		a.mainWindow.Update(func() {
-			if bitmap != nil {
-				sig.Set(bitmap)
-			}
-		})
-	}()
 	return sig
 }
 
@@ -155,7 +170,7 @@ func iconPixelSize() int {
 	for _, display := range mygo.Screen.Displays() {
 		size = max(size, display.ScaleFactor)
 	}
-	return int(48 * size)
+	return int(56 * size)
 }
 
 func (a *application) updateInputRegion() {
@@ -164,8 +179,8 @@ func (a *application) updateInputRegion() {
 	}
 	scale := a.visualScale.Peek()
 	regions := []mygo.Rectangle{
-		{X: int(18 * scale), Y: int(12 * scale), Width: int(240 * scale), Height: int(titleHeight * scale)},
-		{X: int(720 * scale), Y: int(12 * scale), Width: int(66 * scale), Height: int(titleHeight * scale)},
+		{X: int(18 * scale), Y: int(12 * scale), Width: int(128 * scale), Height: int(titleHeight * scale)},
+		{X: int(154 * scale), Y: int(12 * scale), Width: int(128 * scale), Height: int(titleHeight * scale)},
 	}
 	for _, item := range a.visibleItems.Peek() {
 		place, ok := itemPosition(item.Key)

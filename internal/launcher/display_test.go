@@ -47,10 +47,10 @@ func TestKeyboardLayout(t *testing.T) {
 }
 
 func TestLauncherScale(t *testing.T) {
-	if got := LauncherScale(Rect{Width: 1608, Height: 1068}, 10); got != 2 {
+	if got := LauncherScale(Rect{Width: 1608, Height: 1260}, 10); got != 2 {
 		t.Fatalf("upper clamp = %v, want 2", got)
 	}
-	if got := LauncherScale(Rect{Width: 804, Height: 534}, 1); got != 1 {
+	if got := LauncherScale(Rect{Width: 804, Height: 630}, 1); got != 1 {
 		t.Fatalf("baseline fit = %v, want 1", got)
 	}
 	got := LauncherScale(Rect{Width: 100, Height: 50}, 1)
