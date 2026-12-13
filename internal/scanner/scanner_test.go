@@ -49,6 +49,56 @@ func TestScanKeysIconsAndPNGCap(t *testing.T) {
 	}
 }
 
+func TestScanPrivilegePrefixes(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "[+Q]Admin.lnk")
+	put(t, root, "Admin.png")
+	put(t, root, "[q-]Standard.exe")
+	put(t, root, "[+]Auto.exe")
+	put(t, root, "Tools/[-]Child.lnk")
+	put(t, root, "Tools/[1+]Child2.lnk")
+	items, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 4 || len(items[3].Children) != 2 {
+		t.Fatalf("unexpected pages: %+v", items)
+	}
+	if got := items[0]; got.Name != "Auto.exe" || got.Key != "1" || got.Privilege != Admin {
+		t.Fatalf("automatic: %+v", got)
+	}
+	if got := items[1]; got.Name != "Admin.lnk" || got.Path != filepath.Join(root, "[+Q]Admin.lnk") || got.Icon != filepath.Join(root, "Admin.png") || got.Key != "q" || got.Privilege != Admin {
+		t.Fatalf("explicit: %+v", got)
+	}
+	if got := items[2]; got.Name != "Standard.exe" || got.Key != "2" || got.Privilege != Standard {
+		t.Fatalf("duplicate: %+v", got)
+	}
+	children := items[3].Children
+	if children[0].Privilege != Standard || children[0].Key != "2" || children[1].Privilege != Admin || children[1].Key != "1" {
+		t.Fatalf("category: %+v", children)
+	}
+}
+
+func TestPrivilegeMarkers(t *testing.T) {
+	for _, tc := range []struct {
+		raw, name, key string
+		privilege      Privilege
+	}{
+		{"[q]C++.exe", "C++.exe", "q", Inherit},
+		{"[-q]Tool.exe", "Tool.exe", "q", Standard},
+		{"[1][+]Tool.exe", "Tool.exe", "1", Admin},
+		{"[q+-]Tool.exe", "Tool.exe", "q", Standard},
+		{"[+] Tool.exe", " Tool.exe", "", Admin},
+		{"[+Tool.exe", "[+Tool.exe", "", Inherit},
+		{"[8]Tool.exe", "[8]Tool.exe", "", Inherit},
+	} {
+		got := newItem(entry{name: tc.raw})
+		if got.Name != tc.name || got.Key != tc.key || got.Privilege != tc.privilege {
+			t.Errorf("%q: %+v", tc.raw, got)
+		}
+	}
+}
+
 func TestScanCategoryIconsAndEmptyFolders(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, filepath.Join("Empty", "_icon.png"))
