@@ -40,22 +40,56 @@ func (a *application) launcherView() {
 	ui.Current().Root().Style(s.Background(s.Transparent))
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent)).Children(func() {
 		a.headerButton()
-		a.moreButton()
+		a.setupButton()
+		ui.Show(a.settingsPreview.Get, func() {
+			for _, place := range launcher.KeyboardLayout {
+				ui.Show(func() bool {
+					for _, item := range a.visibleItems.Get() {
+						if item.Key == place.Key {
+							return false
+						}
+					}
+					return true
+				}, func() {
+					ui.Box().IgnoreInput(true).Style(a.tilePosition(place)).Children(func() {
+						a.tileArt(place.Key)
+					})
+				})
+			}
+		})
 		ui.For(a.visibleItems, func(item scanner.Item) string { return item.Path }, a.launcherTile)
 	})
 }
 
 func (a *application) headerButton() {
 	ui.Box().Group().Style(a.headerStyle(0)).Role(ui.RoleButton).Label(a.title).OnClick(a.backOrHide).Children(func() {
-		a.themeArt()
+		a.themeArt(false)
 		ui.Text(a.title).Style(a.cardLabel(), s.SingleLine(true))
 	})
 }
 
-func (a *application) moreButton() {
-	ui.Box().Group().Style(a.headerStyle(1)).Role(ui.RoleButton).Label("More menu").OnClick(a.showMoreMenu).Children(func() {
-		a.themeArt()
-		ui.Text("More").Style(a.cardLabel())
+func (a *application) setupButton() {
+	ui.Box().Group().Style(a.headerStyle(1)).Role(ui.RoleButton).Label("Setup").
+		OnClick(a.showSettings).OnPointer(func(e ui.PointerEvent) {
+		if e.Kind == ui.PointerPress && e.Button == 1 {
+			a.showMoreMenu()
+		}
+	}).Children(func() {
+		a.themeArt(false)
+		gear := ui.Box().IgnoreInput(true).Style(a.scaledPosition((cardWidth-22)/2, (titleHeight-22)/2, 22, 22))
+		ui.Watch(a.colors.Get, func(palette, _ cardPalette) {
+			gear.Draw(func(p *ui.Painter, b ui.Rect) {
+				x, y, r := b.X+b.W/2, b.Y+b.H/2, b.W/2
+				var path ui.Path
+				path.Circle(x, y, r*.55)
+				for i := range 8 {
+					sin, cos := math.Sincos(float64(i) * math.Pi / 4)
+					u, v := float32(cos)*r, float32(sin)*r
+					path.MoveTo(x+.65*u, y+.65*v).LineTo(x+.84*u, y+.84*v)
+				}
+				p.StrokePath(&path, r*.31, palette.text)
+			})
+		})
 	})
 }
 
@@ -125,19 +159,10 @@ func (a *application) launcherTile(item scanner.Item) {
 		return
 	}
 	sig := a.iconFor(item)
-	scaleStyle := a.scaledPosition(gridX+place.X*stepX, gridY+place.Y*stepY, cardWidth, cardHeight)
-	ui.Box().Group().Style(scaleStyle, a.cardStyle()).Role(ui.RoleButton).Label(fmt.Sprintf("%s, key %s", item.Name, strings.ToUpper(item.Key))).OnClick(func() {
+	ui.Box().Group().Style(a.tilePosition(place)).Role(ui.RoleButton).Label(fmt.Sprintf("%s, key %s", item.Name, strings.ToUpper(item.Key))).OnClick(func() {
 		a.activate(item)
 	}).Children(func() {
-		a.themeArt()
-		ui.Text(strings.ToUpper(item.Key)).Style(
-			s.Position(s.Absolute), s.Dynamic(func() s.Attr {
-				scale := float32(a.visualScale.Get())
-				x, y := shortcutInset(a.previewTheme.Get())
-				return s.Of(s.Top(y*scale), s.Left(x*scale), s.FontSize(10*scale))
-			}),
-			s.FontWeight(s.Semibold), a.cardText(),
-		)
+		a.tileArt(item.Key)
 		ui.Show(func() bool { return sig.Get() != nil }, func() {
 			ui.Image(sig.Get()).Style(a.scaledPosition(36, 18, 56, 56))
 		})
@@ -150,6 +175,23 @@ func (a *application) launcherTile(item scanner.Item) {
 			s.Position(s.Absolute), s.Left(5), s.Right(5), s.Bottom(4), s.Height(38),
 			a.cardLabel(), s.MaxLines(2),
 		).TooltipTruncated()
+	})
+}
+
+func (a *application) tilePosition(place launcher.LayoutItem) s.Attr {
+	return a.scaledPosition(gridX+place.X*stepX, gridY+place.Y*stepY, cardWidth, cardHeight)
+}
+
+func (a *application) tileArt(key string) {
+	a.themeArt(true)
+	ui.Box().Style(s.Position(s.Absolute), s.Dynamic(func() s.Attr {
+		scale := float32(a.visualScale.Get())
+		offset := (badgeCenter(a.previewTheme.Get())/2 - 10) * scale
+		return s.Of(s.Top(offset), s.Left(offset), s.Width(20*scale), s.Height(20*scale))
+	}), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(strings.ToUpper(key)).Style(s.Dynamic(func() s.Attr {
+			return s.FontSize(11 * float32(a.visualScale.Get()))
+		}), s.FontWeight(s.Bold), a.cardText())
 	})
 }
 
@@ -234,7 +276,7 @@ func iconPixelSize() int {
 }
 
 func (a *application) updateInputRegion() {
-	if a.mainWindow == nil || !a.state.Visible || (a.settingsWindow != nil && a.settingsWindow.IsVisible()) {
+	if a.mainWindow == nil || !a.state.Visible || a.settingsPreview.Peek() {
 		return
 	}
 	scale := a.visualScale.Peek()

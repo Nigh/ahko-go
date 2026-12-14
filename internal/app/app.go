@@ -37,6 +37,11 @@ const (
 	vkBacktick  = 0xc0
 )
 
+const (
+	settingsMinWidth  = 600
+	settingsMinHeight = 420
+)
+
 type application struct {
 	configMu                  sync.Mutex
 	cfg                       config.Config
@@ -55,6 +60,8 @@ type application struct {
 	reloadID                  uint64
 	quitting                  bool
 	firstRun                  bool
+	settingsPreview           *ui.Signal[bool]
+	settingsPreviewArea       mygo.Rectangle
 	settingsPreviewWasVisible bool
 	configErr                 error
 	startupReady              *ui.Signal[bool]
@@ -88,13 +95,7 @@ type application struct {
 
 func Run() error {
 	a := newApplication()
-	mygo.App.OnSecondInstance(func([]string, string) {
-		if linuxDesktop && a.settingsWindow != nil && a.settingsWindow.IsVisible() {
-			a.settingsWindow.Focus()
-			return
-		}
-		a.showLauncher()
-	})
+	mygo.App.OnSecondInstance(func([]string, string) { a.showLauncher() })
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.cleanup() })
@@ -106,6 +107,7 @@ func newApplication() *application {
 	defaults := config.Defaults()
 	return &application{
 		cfg:                 defaults,
+		settingsPreview:     ui.NewSignal(false),
 		visualScale:         ui.NewSignal(1.0),
 		visibleItems:        ui.NewSignalFunc[[]scanner.Item](nil, nil),
 		title:               ui.NewSignal(meta.Name),
@@ -155,15 +157,11 @@ func (a *application) start() {
 	a.mainWindow = mygo.NewWindow(mygo.WindowOptions{
 		Title: meta.Name, Width: launcher.LauncherBaseWidth, Height: launcher.LauncherBaseHeight,
 		Hidden: true, Frameless: true, Transparent: true, AlwaysOnTop: true,
-		SkipTaskbar: true, DisableFocus: !linuxDesktop, DisableShadow: true, DisableResize: true,
+		SkipTaskbar: true, DisableFocus: !linuxDesktop, DisableShadow: true, DisableResize: true, DisableMinimize: true,
 		Content: ui.View(a.launcherView),
 	})
 	if linuxDesktop {
-		a.mainWindow.OnBlur(func() {
-			if a.settingsWindow != nil && !a.settingsWindow.IsVisible() {
-				a.hideLauncher()
-			}
-		})
+		a.mainWindow.OnBlur(a.hideLauncher)
 	}
 	a.mainWindow.OnClose(func(e *mygo.CloseEvent) {
 		if a.quitting {
@@ -173,7 +171,7 @@ func (a *application) start() {
 		a.hideLauncher()
 	})
 	a.settingsWindow = mygo.NewWindow(mygo.WindowOptions{
-		Title: "ahko Settings", Width: 680, Height: 680, MinWidth: 600, MinHeight: 420,
+		Title: "ahko Settings", Width: 680, Height: 680, MinWidth: settingsMinWidth, MinHeight: settingsMinHeight,
 		Hidden: true, Content: ui.View(a.settingsView),
 	})
 	a.settingsWindow.OnClose(func(e *mygo.CloseEvent) {
@@ -200,10 +198,7 @@ func (a *application) start() {
 }
 
 func (a *application) cleanup() {
-	if a.hookStop != nil {
-		a.hookStop()
-		a.hookStop = nil
-	}
+	a.stopHooks()
 	if a.hotkeyAccel != "" {
 		mygo.GlobalShortcut.Unregister(a.hotkeyAccel)
 		a.hotkeyAccel = ""
@@ -306,7 +301,7 @@ func ahkFromAccelerator(accel string) (string, error) {
 }
 
 func (a *application) onHotkey() {
-	if a.settingsWindow != nil && a.settingsWindow.IsVisible() {
+	if a.settingsPreview.Peek() {
 		return
 	}
 	if a.state.Visible {
@@ -381,16 +376,14 @@ func (a *application) reload(initial bool) {
 				}
 				return
 			}
-			if !a.settingsWindow.IsVisible() {
+			if !a.settingsPreview.Peek() {
 				a.resetAppearance()
 			}
-			a.rootItems = items
 			a.iconSignals = make(map[string]*ui.Signal[*ui.Bitmap], len(icons))
 			for path, bitmap := range icons {
 				a.iconSignals[path] = ui.NewSignal(bitmap)
 			}
-			a.state.Category = -1
-			a.refreshPage()
+			a.replaceRootItems(items)
 			if scanErr != nil {
 				a.status.Set(scanErr.Error())
 				if initial || cfg.WatchFolder != "" {
@@ -416,6 +409,23 @@ func (a *application) reload(initial bool) {
 	}()
 }
 
+// Saving Setup rescans the folder. The open category may have moved or disappeared.
+func (a *application) replaceRootItems(items []scanner.Item) {
+	category := a.state.Category
+	a.state.Category = -1
+	if category >= 0 && category < len(a.rootItems) {
+		path := a.rootItems[category].Path
+		for i := range items {
+			if items[i].Directory && items[i].Path == path {
+				a.state.Category = i
+				break
+			}
+		}
+	}
+	a.rootItems = items
+	a.refreshPage()
+}
+
 func (a *application) refreshPage() {
 	if a.state.Category < 0 {
 		a.title.Set(meta.Name)
@@ -434,6 +444,10 @@ func (a *application) refreshPage() {
 }
 
 func (a *application) showLauncher() {
+	if a.settingsPreview.Peek() {
+		a.showSettings()
+		return
+	}
 	if a.mainWindow == nil {
 		return
 	}
@@ -452,24 +466,25 @@ func (a *application) showLauncher() {
 }
 
 func (a *application) hideLauncher() {
-	if a.state.Visible {
-		a.state.Escape()
+	if a.settingsPreview.Peek() {
+		return
 	}
+	a.state.Escape()
+	a.stopHooks()
+	if a.mainWindow != nil {
+		a.mainWindow.Hide()
+	}
+}
+
+func (a *application) stopHooks() {
 	if a.hookStop != nil {
 		a.hookStop()
 		a.hookStop = nil
-	}
-	if a.mainWindow != nil {
-		a.mainWindow.Hide()
 	}
 	a.keyEdges = launcher.KeyEdges{}
 }
 
 func (a *application) positionLauncher(foregroundID int64) bool {
-	return a.positionLauncherAtScale(foregroundID, a.cfg.Scale)
-}
-
-func (a *application) positionLauncherAtScale(foregroundID int64, requestedScale float64) bool {
 	displays := mygo.Screen.Displays()
 	if len(displays) == 0 {
 		a.status.Set("No display is available.")
@@ -502,15 +517,42 @@ func (a *application) positionLauncherAtScale(foregroundID int64, requestedScale
 	if area.Width <= 0 || area.Height <= 0 {
 		area = d.Bounds
 	}
+	requestedScale := a.cfg.Scale
+	if a.settingsPreview.Peek() {
+		width, height := a.settingsWindow.Size()
+		var settings mygo.Rectangle
+		area, settings = previewLayout(area, width, height)
+		a.settingsPreviewArea = area
+		a.settingsWindow.SetBounds(settings)
+		requestedScale = a.scaleDraft.Peek()
+	}
+	a.placeLauncher(area, requestedScale)
+	return true
+}
+
+// Keep Setup out of the topmost preview. Stack them on tall displays.
+func previewLayout(area mygo.Rectangle, width, height int) (mygo.Rectangle, mygo.Rectangle) {
+	width = min(width, area.Width)
+	height = min(height, area.Height)
+	sideWidth := min(width, max(settingsMinWidth, area.Width-cardGap-launcher.LauncherBaseWidth/2))
+	stackHeight := min(height, max(settingsMinHeight, area.Height-cardGap-launcher.LauncherBaseHeight/2))
+	left, above := area.Width-sideWidth-cardGap, area.Height-stackHeight-cardGap
+	if left*launcher.LauncherBaseHeight >= above*launcher.LauncherBaseWidth {
+		area.Width = max(1, left)
+		return area, mygo.Rectangle{X: area.X + left + cardGap, Y: area.Y + (area.Height-height)/2, Width: sideWidth, Height: height}
+	}
+	area.Height = max(1, above)
+	return area, mygo.Rectangle{X: area.X + (area.Width-width)/2, Y: area.Y + above + cardGap, Width: width, Height: stackHeight}
+}
+
+func (a *application) placeLauncher(area mygo.Rectangle, requestedScale float64) {
 	scale := launcher.LauncherScale(launcher.Rect{Width: area.Width, Height: area.Height}, requestedScale)
 	width := int(float64(launcher.LauncherBaseWidth) * scale)
 	height := int(float64(launcher.LauncherBaseHeight) * scale)
 	x := area.X + (area.Width-width)/2
 	y := area.Y + (area.Height-height)/2
 	a.visualScale.Set(scale)
-	a.mainWindow.SetSize(width, height)
-	a.mainWindow.SetPosition(x, y)
-	return true
+	a.mainWindow.SetBounds(mygo.Rectangle{X: x, Y: y, Width: width, Height: height})
 }
 
 func (a *application) displaysChanged() {
@@ -553,7 +595,7 @@ func (a *application) startHooks() {
 }
 
 func (a *application) handleInput(event windows.InputEvent) {
-	if a.settingsWindow != nil && a.settingsWindow.IsVisible() || !a.state.Visible {
+	if a.settingsPreview.Peek() || !a.state.Visible {
 		return
 	}
 	if event.Mouse {
@@ -585,6 +627,9 @@ func (a *application) handleInput(event windows.InputEvent) {
 }
 
 func (a *application) backOrHide() {
+	if a.settingsPreview.Peek() {
+		return
+	}
 	a.state.Back()
 	if !a.state.Visible {
 		a.hideLauncher()
@@ -649,6 +694,9 @@ func keyName(key uint32) string {
 }
 
 func (a *application) activate(item scanner.Item) {
+	if a.settingsPreview.Peek() {
+		return
+	}
 	if a.state.Category < 0 && item.Directory {
 		for i := range a.rootItems {
 			if a.rootItems[i].Path == item.Path {
@@ -694,7 +742,7 @@ func (a *application) loadStartupStatus() {
 			}
 			a.startupOn, a.startupAdmin = enabled, elevated
 			a.startupReady.Set(true)
-			if a.settingsWindow != nil && a.settingsWindow.IsVisible() {
+			if a.settingsPreview.Peek() {
 				a.autoStartDraft.Set(enabled)
 				a.autoStartAdminDraft.Set(elevated)
 			}
@@ -771,59 +819,50 @@ func parseShowAt(value string) (int, error) {
 }
 
 func (a *application) showSettings() {
-	if a.settingsWindow == nil {
-		return
-	}
-	if a.settingsWindow.IsVisible() {
-		a.settingsWindow.Show()
+	if a.settingsPreview.Peek() {
+		if a.settingsWindow != nil {
+			if a.settingsWindow.IsMinimized() {
+				a.settingsWindow.Restore()
+			}
+			a.settingsWindow.Show()
+		}
 		return
 	}
 	a.settingsPreviewWasVisible = a.state.Visible
 	a.beginSettings()
+	// Enter preview before Setup takes focus: a blur must not dismiss the launcher.
+	a.settingsPreview.Set(true)
+	a.stopHooks()
+	if !a.state.Visible {
+		a.state.Show()
+		a.refreshPage()
+	}
 	if a.mainWindow != nil {
-		a.mainWindow.SetAlwaysOnTop(false)
 		a.mainWindow.SetInputRegion([]mygo.Rectangle{})
-	}
-	if a.hookStop != nil {
-		a.hookStop()
-		a.hookStop = nil
-	}
-	if a.mainWindow != nil {
-		if !a.settingsPreviewWasVisible {
-			a.state.Show()
-			a.keyEdges = launcher.KeyEdges{}
-			a.refreshPage()
-		}
 		_, foregroundID := windows.Foreground()
-		if !a.positionLauncherAtScale(foregroundID, a.cfg.Scale) {
-			if !a.settingsPreviewWasVisible {
-				a.state.Escape()
-			}
-			a.mainWindow.Hide()
-		} else if !a.settingsPreviewWasVisible {
-			a.mainWindow.ShowInactive()
-		}
+		a.positionLauncher(foregroundID)
+		a.mainWindow.ShowInactive()
+		a.settingsWindow.Show()
+		a.loadStartupStatus()
 	}
-	a.settingsWindow.Show()
-	a.loadStartupStatus()
 }
 
 func (a *application) closeSettingsPreview() {
+	if !a.settingsPreview.Peek() {
+		return
+	}
 	if a.settingsWindow != nil {
 		a.settingsWindow.Hide()
 	}
-	if a.mainWindow != nil {
-		a.mainWindow.SetAlwaysOnTop(true)
-		if !a.settingsPreviewWasVisible {
-			a.hideLauncher()
+	a.settingsPreview.Set(false)
+	if !a.settingsPreviewWasVisible {
+		a.hideLauncher()
+	} else if a.mainWindow != nil {
+		_, foregroundID := windows.Foreground()
+		if a.positionLauncher(foregroundID) {
+			a.presentLauncher()
 		} else {
-			a.state.Show()
-			_, foregroundID := windows.Foreground()
-			if !a.positionLauncherAtScale(foregroundID, a.cfg.Scale) {
-				a.hideLauncher()
-			} else {
-				a.presentLauncher()
-			}
+			a.hideLauncher()
 		}
 	}
 	a.settingsPreviewWasVisible = false

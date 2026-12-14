@@ -20,7 +20,7 @@ At 2026-12-11, upstream default branch was `main` at `8b45e6d7e731448d0b2e93c2d2
 | Display selection by monitor bounds, work-area scaling, hotplug | `internal/launcher`, Win32 `MonitorFromWindow` ID, and MyGo DIP bounds | Selector and scaling tests | Mixed-DPI/hotplug needs real monitors |
 | Full-screen exclusion | DWM/Win32 bounds, maximized-window state, pure rectangle check | Tests distinguish maximized full-monitor windows | Games and borderless apps need manual test |
 | Legacy `setting.ini`, unknown keys, safe writes | `internal/config`, `internal/app/config_path.go` | Config and migration-copy tests | Read-only folder needs manual test |
-| Tray, More menu, settings, Reload, Exit | MyGo tray and native menus | No UI automation | Requires manual validation |
+| Tray, Setup gear, Reload, Exit | MyGo tray and gear context menu | Grid preview test | Requires manual validation |
 | Task Scheduler startup and elevated mode | `internal/platform/windows` | Task marker, arguments, elevation transitions, and XML decoder tests | Requires manual UAC/task test; no task changes were made during development |
 | Update check, checksum, safe archive, rollback | `internal/update` | Version, hash, size, and archive tests | End-to-end release update needs a configured feed and Windows test |
 | Single portable Windows EXE with icon/version metadata | Build scripts and version resource | Windows CI builds the resource-embedded EXE; release workflow packages it | Confirm clean-machine launch before release |

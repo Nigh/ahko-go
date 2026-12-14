@@ -31,11 +31,11 @@ func TestMain(m *testing.M) {
 
 func TestPrivilegeChange(t *testing.T) {
 	for _, tc := range []struct {
-		requested, normal, elevated scanner.Privilege
+		requested        scanner.Privilege
+		normal, elevated bool
 	}{
-		{scanner.Inherit, scanner.Inherit, scanner.Inherit},
-		{scanner.Admin, scanner.Admin, scanner.Inherit},
-		{scanner.Standard, scanner.Inherit, scanner.Standard},
+		{scanner.Admin, true, false},
+		{scanner.Standard, false, true},
 	} {
 		if normal, elevated := privilegeChange(tc.requested, false), privilegeChange(tc.requested, true); normal != tc.normal || elevated != tc.elevated {
 			t.Errorf("requested %v: normal %v, elevated %v; want %v, %v", tc.requested, normal, elevated, tc.normal, tc.elevated)
@@ -65,7 +65,8 @@ func TestStandardShortcut(t *testing.T) {
 		}
 		linked.Close()
 	}
-	testShortcut(t, scanner.Standard)
+	testShortcut(t, "target.lnk")
+	testShortcut(t, "[-]target.lnk")
 }
 
 func TestWorkingDirectory(t *testing.T) {
@@ -81,29 +82,20 @@ func TestWorkingDirectory(t *testing.T) {
 	}
 }
 
-func TestLaunchShortcutWorkingDirectory(t *testing.T) {
-	testShortcut(t, scanner.Inherit)
-}
-
-func testShortcut(t *testing.T, privilege scanner.Privilege) {
+func testShortcut(t *testing.T, name string) {
 	t.Helper()
 	root := t.TempDir()
 	workdir := filepath.Join(root, "start here")
 	if err := os.Mkdir(workdir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(root, "target.lnk")
+	link := filepath.Join(root, name)
 	marker := filepath.Join(root, "working-directory.txt")
-	target := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
-	args := `/d /c cd > "` + marker + `"`
-	if privilege == scanner.Standard {
-		var err error
-		target, err = os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		args = `--record-standard "` + marker + `"`
+	target, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
+	args := `--record-standard "` + marker + `"`
 	script := `$w = New-Object -ComObject WScript.Shell; $l = $w.CreateShortcut($env:AHKO_TEST_LINK); $l.TargetPath = $env:AHKO_TEST_TARGET; $l.Arguments = $env:AHKO_TEST_ARGS; $l.WorkingDirectory = $env:AHKO_TEST_WORKDIR; $l.WindowStyle = 7; $l.Save()`
 	create := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
 	create.Env = append(os.Environ(),
@@ -115,7 +107,14 @@ func testShortcut(t *testing.T, privilege scanner.Privilege) {
 	if output, err := create.CombinedOutput(); err != nil {
 		t.Fatalf("create shortcut: %v: %s", err, output)
 	}
-	if err := Launch(link, privilege); err != nil {
+	items, err := scanner.Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Path != link || items[0].Privilege != scanner.Standard {
+		t.Fatalf("expected standard-user shortcut %q, got %+v", link, items)
+	}
+	if err := Launch(items[0].Path, items[0].Privilege); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)

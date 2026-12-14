@@ -87,7 +87,7 @@ func (a *application) applySettings(next config.Config, newAccel string) error {
 			a.saving.Set(false)
 			a.status.Set("Settings saved.")
 			a.closeSettingsPreview()
-			a.reload(linuxDesktop)
+			a.reload(false)
 		})
 	}()
 	return nil

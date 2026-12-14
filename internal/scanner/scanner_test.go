@@ -79,20 +79,56 @@ func TestScanPrivilegePrefixes(t *testing.T) {
 	}
 }
 
+func TestScanCategoryPrivileges(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{
+		"[q+]Tools/Plain.exe",
+		"[q+]Tools/[w]Shortcut.lnk",
+		"[q+]Tools/[-]Standard.exe",
+		"[q+]Tools/Folder/inside.exe",
+		"Other/Child.exe",
+		"Root.exe",
+	} {
+		put(t, root, name)
+	}
+	items, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 || len(items[0].Children) != 4 || len(items[1].Children) != 1 {
+		t.Fatalf("unexpected pages: %+v", items)
+	}
+	for _, child := range items[0].Children {
+		want := Admin
+		if child.Name == "Standard.exe" {
+			want = Standard
+		}
+		if child.Privilege != want {
+			t.Errorf("%q: privilege %v, want %v", child.Path, child.Privilege, want)
+		}
+	}
+	if items[1].Children[0].Privilege != Standard || items[2].Privilege != Standard {
+		t.Fatalf("admin privilege escaped category: %+v", items)
+	}
+}
+
 func TestPrivilegeMarkers(t *testing.T) {
 	for _, tc := range []struct {
 		raw, name, key string
 		privilege      Privilege
 	}{
-		{"[q]C++.exe", "C++.exe", "q", Inherit},
+		{"[q]C++.exe", "C++.exe", "q", Standard},
 		{"[-q]Tool.exe", "Tool.exe", "q", Standard},
 		{"[1][+]Tool.exe", "Tool.exe", "1", Admin},
 		{"[q+-]Tool.exe", "Tool.exe", "q", Standard},
+		{"[-][q+]Tool.exe", "Tool.exe", "q", Standard},
+		{"[+][q-]Tool.exe", "Tool.exe", "q", Standard},
 		{"[+] Tool.exe", " Tool.exe", "", Admin},
-		{"[+Tool.exe", "[+Tool.exe", "", Inherit},
-		{"[8]Tool.exe", "[8]Tool.exe", "", Inherit},
+		{"[+Tool.exe", "[+Tool.exe", "", Standard},
+		{"[8]Tool.exe", "[8]Tool.exe", "", Standard},
+		{"[8+]Tool.exe", "[8+]Tool.exe", "", Standard},
 	} {
-		got := newItem(entry{name: tc.raw})
+		got := newItem(entry{name: tc.raw}, Standard)
 		if got.Name != tc.name || got.Key != tc.key || got.Privilege != tc.privilege {
 			t.Errorf("%q: %+v", tc.raw, got)
 		}

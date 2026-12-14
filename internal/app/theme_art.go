@@ -30,29 +30,18 @@ func themePalette(theme string) cardPalette {
 	}
 }
 
-// Insets in unscaled card coordinates, clear of corner ornaments and ruler marks.
-func shortcutInset(theme string) (x, y float32) {
-	switch theme {
-	case "neon", "magical":
-		return 12, 9
-	case "cyberpunk":
-		return 8, 10
-	case "blueprint", "tarot":
-		return 11, 10
-	case "sakura", "ice", "starry":
-		return 10, 7
-	default:
-		return 7, 5
-	}
+type artKey struct {
+	theme string
+	cardPalette
 }
 
 type themeCanvases struct {
-	theme        string
+	artKey
 	tile, header [2]*ui.Canvas
 }
 
-func (a *application) themeArt() {
-	ui.Show(func() bool { return a.previewTheme.Get() != "simple" }, func() {
+func (a *application) themeArt(tile bool) {
+	ui.Show(func() bool { return tile || a.previewTheme.Get() != "simple" }, func() {
 		for layer := range 2 {
 			box := ui.Box().IgnoreInput(true).Style(
 				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0))
@@ -62,24 +51,37 @@ func (a *application) themeArt() {
 					return s.Of(s.Opacity(alpha), s.GroupHover(s.Opacity(min(1, alpha+.1))), s.GroupPressed(s.Opacity(alpha*.75)))
 				}))
 			}
-			ui.Watch(a.previewTheme.Get, func(theme, _ string) {
-				if a.art.theme != theme {
-					a.art = themeCanvases{theme: theme}
+			ui.Watch(func() artKey { return artKey{a.previewTheme.Get(), a.colors.Get()} }, func(key, _ artKey) {
+				if a.art.artKey != key {
+					a.art = themeCanvases{artKey: key}
 				}
 				box.Draw(func(p *ui.Painter, bounds ui.Rect) {
+					if key.theme == "simple" {
+						scale := bounds.W / (2 * cardWidth)
+						p.Transform(ui.Matrix{A: scale, D: scale, X: bounds.X, Y: bounds.Y}, func() {
+							d := cardArtwork{Painter: p, edge: key.border}
+							d.simpleTile(layer, key.background)
+							if layer == 1 {
+								d.shortcutBadge(key)
+							}
+						})
+						return
+					}
 					canvas, height := &a.art.tile[layer], cardHeight
-					if bounds.W > 2*bounds.H {
+					if !tile {
 						canvas, height = &a.art.header[layer], titleHeight
 					}
 					if *canvas == nil {
 						*canvas = ui.NewCanvas(2*cardWidth, 2*height)
 						(*canvas).Draw(p, func(cp *ui.Painter) {
-							palette := themePalette(theme)
-							d := cardArtwork{cp, ui.Rect{W: 2 * cardWidth, H: float32(2 * height)}, 2 * palette.radius, palette.border}
+							d := cardArtwork{cp, ui.Rect{W: 2 * cardWidth, H: float32(2 * height)}, 2 * key.radius, key.border}
 							if layer == 0 {
-								d.background(theme, palette.background)
+								d.background(key.theme, key.background)
 							} else {
-								d.drawFrame(theme)
+								d.drawFrame(key.theme)
+							}
+							if tile && layer == 1 {
+								d.shortcutBadge(key)
 							}
 						})
 					}
@@ -99,6 +101,87 @@ type cardArtwork struct {
 	edge   s.Color
 }
 
+// Badge coordinates use the same 2× space as the frame artwork.
+func badgeCenter(theme string) float32 {
+	if theme == "simple" {
+		return 20
+	}
+	return 30
+}
+
+func (d cardArtwork) simpleTile(layer int, fill s.Color) {
+	var path ui.Path
+	path.MoveTo(1, 52).CubeTo(1, 46, 6, 42, 12, 44).
+		CubeTo(32, 51, 51, 32, 44, 12).CubeTo(42, 6, 46, 1, 52, 1).
+		LineTo(231, 1).QuadTo(255, 1, 255, 25).LineTo(255, 231).
+		QuadTo(255, 255, 231, 255).LineTo(25, 255).QuadTo(1, 255, 1, 231).Close()
+	if layer == 0 {
+		d.FillPath(&path, fill)
+	} else {
+		d.StrokePath(&path, 2, d.edge)
+	}
+}
+
+func (d cardArtwork) shortcutBadge(key artKey) {
+	var path ui.Path
+	ink := d.edge
+	switch key.theme {
+	case "simple":
+		r := badgeCenter(key.theme)
+		d.dot(r, r, r, key.background.Mix(ink, .38))
+		return
+	case "sakura":
+		path.MoveTo(-8, -10).CubeTo(-19, -23, -6, -34, 0, -24).
+			CubeTo(6, -34, 19, -23, 8, -10).Close()
+		for i := range 5 {
+			sin, cos := math.Sincos(2 * math.Pi * float64(i) / 5)
+			u, v := float32(cos), float32(sin)
+			d.Transform(ui.Matrix{A: u, B: v, C: -v, D: u, X: 30, Y: 30}, func() {
+				d.FillPath(&path, s.Hex("#ffbad3"))
+				d.StrokePath(&path, 1.5, ink)
+			})
+		}
+		d.dot(30, 30, 17, s.Hex("#fff1f4"))
+		return
+	case "neon":
+		path.Circle(30, 30, 21)
+		ink = s.Hex("#00eaff")
+		d.StrokePath(&path, 8, ink.Alpha(.28))
+	case "cyberpunk":
+		path.MoveTo(17, 7).LineTo(53, 7).LineTo(53, 43).LineTo(43, 53).
+			LineTo(7, 53).LineTo(7, 17).Close()
+		d.Line(8, 16, 16, 8, 4, s.Hex("#f9ef48"))
+	case "ice":
+		path.MoveTo(30, 8).LineTo(49, 19).LineTo(49, 41).LineTo(30, 52).
+			LineTo(11, 41).LineTo(11, 19).Close()
+		ink = s.Hex("#ffffff")
+	case "starry":
+		path.Circle(30, 30, 21)
+		ink = s.Hex("#ffe5a4")
+		d.sparkle(50, 9, 8, ink)
+		d.sparkle(10, 51, 6, ink)
+	case "blueprint":
+		path.MoveTo(10, 10).LineTo(50, 10).LineTo(50, 50).LineTo(10, 50).Close()
+		for _, v := range [...]float32{10, 50} {
+			d.Line(3, v, 57, v, 1, ink)
+			d.Line(v, 3, v, 57, 1, ink)
+		}
+	case "magical":
+		path.MoveTo(30, 56).CubeTo(-17, 23, 15, -7, 30, 12).
+			CubeTo(45, -7, 77, 23, 30, 56).Close()
+		ink = s.Hex("#df9d43")
+		d.sparkle(66, 48, 7, ink)
+	case "tarot":
+		// The lower-right edge and the card cut both follow x+y = constant.
+		path.MoveTo(30, 5).LineTo(55, 30).LineTo(30, 55).LineTo(5, 30).Close()
+		d.StrokePath(&path, 7, key.background)
+		d.StrokePath(&path, 5, ink)
+		d.StrokePath(&path, 3, key.background)
+	}
+	d.FillPath(&path, key.background)
+	d.StrokePath(&path, 2, ink)
+}
+
 func (d cardArtwork) inset(theme string) (ui.Rect, float32) {
 	i := float32(5)
 	switch theme {
@@ -112,10 +195,56 @@ func (d cardArtwork) inset(theme string) (ui.Rect, float32) {
 	return ui.Rect{X: i, Y: i, W: d.W - 2*i, H: d.H - 2*i}, max(0, d.radius-i)
 }
 
+// The fill clip and border share one silhouette. Headers have no badge.
+func (d cardArtwork) tileOutline(theme string) (ui.Path, bool) {
+	var p ui.Path
+	if d.H != 2*cardHeight {
+		return p, false
+	}
+	switch theme {
+	case "ice":
+		p.MoveTo(6, 54).LineTo(30, 68).LineTo(62, 49).LineTo(62, 6).
+			LineTo(222, 6).LineTo(250, 34).LineTo(250, 216).LineTo(216, 250).
+			LineTo(28, 250).LineTo(6, 228)
+	case "blueprint":
+		p.MoveTo(8, 61).LineTo(61, 61).LineTo(61, 8).LineTo(248, 8).
+			LineTo(248, 221).LineTo(221, 248).LineTo(8, 248)
+	case "sakura":
+		p.MoveTo(5, 77).CubeTo(5, 64, 22, 75, 30, 61).
+			CubeTo(45, 76, 74, 55, 61, 40).
+			CubeTo(77, 33, 62, 5, 80, 5).LineTo(235, 5).
+			QuadTo(251, 5, 251, 21).LineTo(251, 195).
+			QuadTo(251, 251, 195, 251).LineTo(21, 251).QuadTo(5, 251, 5, 235)
+	case "starry":
+		p.MoveTo(5, 116).CubeTo(5, 66, 110, 5, 165, 5).
+			LineTo(225, 5).QuadTo(251, 5, 251, 31).LineTo(251, 221).
+			QuadTo(251, 251, 221, 251).LineTo(35, 251).QuadTo(5, 251, 5, 221)
+	case "magical":
+		p.MoveTo(5, 64).CubeTo(5, 46, 11, 55, 30, 68).
+			CubeTo(78, 35, 55, 6, 72, 8).
+			QuadTo(92, 21, 128, 5).QuadTo(164, 21, 196, 9).
+			CubeTo(242, -4, 260, 28, 247, 63).QuadTo(239, 79, 251, 96).
+			LineTo(251, 208).QuadTo(251, 248, 209, 248).LineTo(47, 248).
+			QuadTo(5, 248, 5, 208)
+	case "tarot":
+		p.MoveTo(5, 94).LineTo(94, 5).LineTo(230, 5).QuadTo(230, 26, 251, 26).
+			LineTo(251, 224).QuadTo(224, 224, 224, 251).LineTo(32, 251).
+			QuadTo(32, 224, 5, 224)
+	default:
+		return p, false
+	}
+	p.Close()
+	return p, true
+}
+
 func (d cardArtwork) background(theme string, color s.Color) {
 	paint := func() {
 		d.Fill(d.Rect, color, 0)
 		d.draw(theme)
+	}
+	if path, ok := d.tileOutline(theme); ok {
+		d.ClipPath(&path, paint)
+		return
 	}
 	if theme == "cyberpunk" {
 		path := d.cyberOutline()
@@ -127,6 +256,25 @@ func (d cardArtwork) background(theme string, color s.Color) {
 }
 
 func (d cardArtwork) drawFrame(theme string) {
+	if path, ok := d.tileOutline(theme); ok {
+		switch theme {
+		case "ice":
+			d.StrokePath(&path, 5, s.Hex("#ffffff"))
+		case "magical":
+			d.StrokePath(&path, 6, s.Hex("#fffdf0"))
+			d.edge = s.Hex("#df9d43")
+		case "tarot":
+			d.Transform(ui.Matrix{A: .95, D: .95, X: 6.4, Y: 6.4}, func() {
+				d.StrokePath(&path, 1, d.edge.Alpha(.75))
+			})
+			for _, y := range [...]float32{9, 247} {
+				d.dot(128, y, 9, s.Hex("#261935"))
+				d.sparkle(128, y, 9, d.edge)
+			}
+		}
+		d.StrokePath(&path, 2, d.edge)
+		return
+	}
 	r, radius := d.inset(theme)
 	switch theme {
 	case "sakura":
@@ -253,7 +401,13 @@ func (d cardArtwork) neon() {
 		d.StrokePath(&tube, 4, color)
 		d.StrokePath(&tube, 1.5, s.Hex("#fffaff"))
 	}
-	tube.MoveTo(149, 7).LineTo(32, 7).QuadTo(7, 7, 7, 32).LineTo(7, d.H-32).
+	tube.MoveTo(149, 7)
+	if d.H == 2*cardHeight {
+		tube.LineTo(72, 7).LineTo(59, 20).MoveTo(20, 59).LineTo(7, 72)
+	} else {
+		tube.LineTo(32, 7).QuadTo(7, 7, 7, 32)
+	}
+	tube.LineTo(7, d.H-32).
 		QuadTo(7, d.H-7, 32, d.H-7).LineTo(90, d.H-7)
 	light(cyan)
 	tube.Reset().MoveTo(167, 7).LineTo(224, 7).QuadTo(249, 7, 249, 32).LineTo(249, d.H-32).
@@ -264,7 +418,12 @@ func (d cardArtwork) neon() {
 
 func (d cardArtwork) cyberOutline() ui.Path {
 	var path ui.Path
-	path.MoveTo(5, 5).LineTo(126, 5).LineTo(133, 12).LineTo(177, 12).LineTo(184, 5).
+	if d.H == 2*cardHeight {
+		path.MoveTo(5, 63).LineTo(46, 63).LineTo(63, 46).LineTo(63, 5)
+	} else {
+		path.MoveTo(5, 5)
+	}
+	path.LineTo(126, 5).LineTo(133, 12).LineTo(177, 12).LineTo(184, 5).
 		LineTo(225, 5).LineTo(251, 31).LineTo(251, d.H-5).LineTo(27, d.H-5).LineTo(5, d.H-27).Close()
 	return path
 }
@@ -277,7 +436,7 @@ func (d cardArtwork) cyberFrame() {
 		MoveTo(6, d.H-44).LineTo(6, d.H-27).LineTo(27, d.H-6).LineTo(49, d.H-6)
 	d.StrokePath(&path, 5, pink)
 	path.Reset().Cap(ui.ButtCap)
-	for x := float32(50); x < 112; x += 10 {
+	for x := float32(72); x < 112; x += 10 {
 		path.MoveTo(x, 5).LineTo(x-7, 16)
 	}
 	d.StrokePath(&path, 6, acid)
@@ -403,14 +562,14 @@ func (d cardArtwork) tarot() {
 	path.MoveTo(9, d.H*.8).QuadTo(128, -d.H*.6, 247, d.H*.8).
 		MoveTo(9, d.H*.9).QuadTo(128, -d.H*.7, 247, d.H*.9)
 	d.StrokePath(&path, 1.5, d.edge.Alpha(.2))
-	path.Reset().Circle(220, 37, 11).Circle(220, 37, 14)
+	path.Reset().Circle(214, 41, 11).Circle(214, 41, 14)
 	for i := range 20 {
 		sin, cos := math.Sincos(math.Pi * float64(i) / 10)
 		u, v := float32(sin), float32(cos)
 		r := float32(20 + 5*(i%2))
-		path.MoveTo(220+16*u, 37+16*v).LineTo(220+r*u, 37+r*v)
+		path.MoveTo(214+16*u, 41+16*v).LineTo(214+r*u, 41+r*v)
 	}
 	d.StrokePath(&path, 1.7, d.edge)
-	d.sparkle(220, 37, 8, d.edge)
+	d.sparkle(214, 41, 8, d.edge)
 	d.crescent(34, min(d.H-35, 121), 16, d.edge)
 }
