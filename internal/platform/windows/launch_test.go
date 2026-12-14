@@ -93,11 +93,35 @@ func TestRequireStandardRejectsUnknownToken(t *testing.T) {
 	}
 }
 
-func TestDesktopHelperShortcut(t *testing.T) {
-	if windows.GetShellWindow() == 0 {
+func desktopElevated(t *testing.T) bool {
+	t.Helper()
+	hwnd := windows.GetShellWindow()
+	if hwnd == 0 {
 		t.Skip("no interactive shell")
 	}
-	testShortcut(t, "standard helper.lnk", func(path string, _ scanner.Privilege) error {
+	var pid uint32
+	if _, err := windows.GetWindowThreadProcessId(hwnd, &pid); err != nil {
+		t.Fatal(err)
+	}
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(process)
+	var token windows.Token
+	if err := windows.OpenProcessToken(process, windows.TOKEN_QUERY, &token); err != nil {
+		t.Fatal(err)
+	}
+	defer token.Close()
+	elevated, err := tokenElevated(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return elevated
+}
+
+func TestDesktopHelperShortcut(t *testing.T) {
+	testShortcut(t, "standard helper.lnk", desktopElevated(t), func(path string, _ scanner.Privilege) error {
 		return launchStandard(windows.GetCurrentProcessToken(), path)
 	})
 }
@@ -112,12 +136,10 @@ func TestStandardShortcut(t *testing.T) {
 		if code := OpenStandard(""); code != int(windows.ERROR_ACCESS_DENIED) {
 			t.Fatalf("elevated helper returned %d, want access denied", code)
 		}
-		if windows.GetShellWindow() == 0 {
-			t.Skip("no interactive shell")
-		}
 	}
-	testShortcut(t, "target.lnk", Launch)
-	testShortcut(t, "[-]target.lnk", Launch)
+	mustRefuse := elevated && desktopElevated(t)
+	testShortcut(t, "target.lnk", mustRefuse, Launch)
+	testShortcut(t, "[-]target.lnk", mustRefuse, Launch)
 }
 
 func TestWorkingDirectory(t *testing.T) {
@@ -133,7 +155,7 @@ func TestWorkingDirectory(t *testing.T) {
 	}
 }
 
-func testShortcut(t *testing.T, name string, launch func(string, scanner.Privilege) error) {
+func testShortcut(t *testing.T, name string, mustRefuse bool, launch func(string, scanner.Privilege) error) {
 	t.Helper()
 	root := t.TempDir()
 	workdir := filepath.Join(root, "start here")
@@ -165,7 +187,16 @@ func testShortcut(t *testing.T, name string, launch func(string, scanner.Privile
 	if len(items) != 1 || items[0].Path != link || items[0].Privilege != scanner.Standard {
 		t.Fatalf("expected standard-user shortcut %q, got %+v", link, items)
 	}
-	if err := launch(items[0].Path, items[0].Privilege); err != nil {
+	// Some Windows runners have an elevated shell and no standard desktop.
+	// The helper must refuse that token rather than launch as administrator.
+	err = launch(items[0].Path, items[0].Privilege)
+	if mustRefuse {
+		if err != windows.ERROR_ACCESS_DENIED {
+			t.Fatalf("elevated desktop: expected refusal, got %v", err)
+		}
+		return
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
