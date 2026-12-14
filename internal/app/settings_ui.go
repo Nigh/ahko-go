@@ -30,7 +30,9 @@ func (a *application) settingsView() {
 			ui.Divider()
 			a.appearanceSettings()
 			ui.Divider()
-			a.startupSettings()
+			if !linuxDesktop {
+				a.startupSettings()
+			}
 		})
 		ui.Divider()
 		ui.Text(a.status).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.MaxLines(3)).
@@ -54,7 +56,11 @@ func (a *application) launcherSettings() {
 		})
 	})
 	ui.Row().Style(s.Gap(16)).Children(func() {
-		ui.Field("Global shortcut", func() {
+		label := "Global shortcut"
+		if linuxDesktop {
+			label = "Preferred global shortcut"
+		}
+		ui.Field(label, func() {
 			ui.ShortcutRecorder(a.shortcutDraft).OnRecording(a.shortcutRecording).Validate(func(shortcut ui.KeyShortcut) error {
 				if _, err := ahkFromAccelerator(shortcut.Accelerator()); err != nil {
 					return errors.New("Use A–Z, 0–9, or F1–F12.")
@@ -62,10 +68,17 @@ func (a *application) launcherSettings() {
 				return nil
 			})
 		}).Style(s.Basis(0), s.Grow(1))
+		if linuxDesktop {
+			return
+		}
 		ui.Field("Show on display", func() {
 			ui.Select(a.showAtDraft, showAtOptions())
 		}).Style(s.Basis(0), s.Grow(1))
 	})
+	if linuxDesktop {
+		ui.Text(a.shortcutStatus).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		return
+	}
 	ui.Checkbox(a.fullscreenDraft, "Allow launch during full screen")
 }
 
@@ -189,7 +202,7 @@ func (a *application) browseWatchFolder() {
 }
 
 func (a *application) shortcutRecording(recording bool) {
-	if a.saving.Peek() {
+	if linuxDesktop || a.saving.Peek() {
 		return
 	}
 	if recording {

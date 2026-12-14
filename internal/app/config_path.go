@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 func resolveConfigPath() (string, error) {
@@ -19,6 +20,9 @@ func resolveConfigPath() (string, error) {
 		return "", err
 	}
 	fallback := filepath.Join(base, "ahko-go", "setting.ini")
+	if runtime.GOOS == "linux" {
+		return fallback, nil
+	}
 	if _, err := os.Stat(fallback); err == nil {
 		return fallback, nil
 	} else if !errors.Is(err, fs.ErrNotExist) {

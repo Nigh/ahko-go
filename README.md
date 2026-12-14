@@ -4,6 +4,14 @@ Native Go + MyGo rebuild of [Nigh/ahko](https://github.com/Nigh/ahko). Windows 1
 
 [简体中文](README.zh-CN.md)
 
+## Ubuntu GNOME (Wayland, amd64)
+
+Run `bash scripts/install-linux.sh` as your regular user. It installs the binary in `~/.local/libexec/ahko`, a launcher in `~/.local/bin/ahko`, a desktop entry and an icon. The launcher uses a systemd user scope so the portal can identify ahko before GTK connects. Exit any previous instance and start **ahko from the applications menu** so GNOME can identify it. Choose a trusted Watch Folder. Settings live in `$XDG_CONFIG_HOME/ahko-go/setting.ini` (default `~/.config/ahko-go/setting.ini`).
+
+Record a preferred shortcut (default Alt+Q), save and confirm the GNOME prompt. More → Setup shows the actual desktop binding, which may differ. The shortcut toggles the running launcher. If permission is declined, save to retry or launch ahko again to show it. Use the displayed keys, backquote to go back and Esc to dismiss. GNOME controls window placement.
+
+Executable files run directly. Mark trusted `.desktop` entries executable for `gio launch`. Other files and folders use `gio open`. Administrator shortcuts, Windows startup tasks, fullscreen detection and updates are unavailable on Linux.
+
 ## Download and run
 
 Tagged releases publish `ahko-windows-amd64.zip` with `ahko.exe` at the archive root. No installer is required. Until the first Go-only release is published, build from source:
