@@ -223,7 +223,7 @@ func ApplyReplacement(current, staged, readyPath string) (retErr error) {
 }
 
 func restartPrevious(path string) error {
-	cmd := exec.Command(path)
+	cmd := exec.Command(path, "--restart-after-update")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	if err := cmd.Start(); err != nil {

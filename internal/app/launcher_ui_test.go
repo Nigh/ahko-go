@@ -67,6 +67,32 @@ func TestLauncherHeaderMatchesGrid(t *testing.T) {
 	}
 }
 
+func TestThemeGridHover(t *testing.T) {
+	a := newApplication()
+	a.previewOpacity.Set(100)
+	a.visibleItems.Set([]scanner.Item{{Name: "One", Key: "1", Path: "one"}})
+	tester := ui.NewTester(a.launcherView, 320, 200)
+	t.Cleanup(tester.Close)
+	for _, theme := range []string{"simple", "sakura", "neon", "cyberpunk", "ice", "starry", "blueprint", "magical", "tarot"} {
+		a.previewTheme.Set(theme)
+		tester.Frame()
+		x, y := gridX+96, gridY+80
+		before := tester.Image().RGBAAt(x, y)
+		if err := tester.Hover("One, key 1"); err != nil {
+			t.Fatal(err)
+		}
+		hover := tester.Image().RGBAAt(x, y)
+		if math.Abs(float64(before.R)-float64(hover.R))+math.Abs(float64(before.G)-float64(hover.G))+
+			math.Abs(float64(before.B)-float64(hover.B)) < 35 {
+			t.Errorf("%s: hover barely changed opaque fill: %v vs %v", theme, before, hover)
+		}
+		tester.MoveTo(ui.Point{})
+		if got := tester.Image().RGBAAt(x, y); got != before {
+			t.Errorf("%s: hover remained after leaving tile: %v vs %v", theme, got, before)
+		}
+	}
+}
+
 func TestSetupGridPreview(t *testing.T) {
 	a := newApplication()
 	a.visibleItems.Set([]scanner.Item{{Name: "One", Key: "1", Path: "one"}})

@@ -43,6 +43,47 @@ func TestSetupClickKeepsLauncherPage(t *testing.T) {
 	}
 }
 
+func TestSetupHoverIncludesEmptyTilesWithoutActivation(t *testing.T) {
+	a := newApplication()
+	a.rootItems = []scanner.Item{{Name: "Tools", Path: "tools", Key: "1", Directory: true}}
+	a.showSettings()
+	a.previewOpacity.Set(1)
+	a.visualScale.Set(.5)
+	tester := ui.NewTester(a.launcherView, launcher.LauncherBaseWidth/2, launcher.LauncherBaseHeight/2)
+	t.Cleanup(tester.Close)
+	hit := func(x, y int) bool {
+		for _, r := range a.inputRegions() {
+			if x >= r.X && x < r.X+r.Width && y >= r.Y && y < r.Y+r.Height {
+				return true
+			}
+		}
+		return false
+	}
+	y := (gridY + cardHeight/2) / 2
+	for _, x := range []int{(gridX + cardWidth/2) / 2, (gridX + stepX + cardWidth/2) / 2} {
+		if !hit(x, y) {
+			t.Fatalf("preview misses tile at %d,%d", x, y)
+		}
+		p := ui.Point{X: float32(x), Y: float32(y)}
+		before := tester.Image().RGBAAt(x+20, y)
+		tester.MoveTo(p)
+		if got := tester.Image().RGBAAt(x+20, y); got.A < before.A+30 {
+			t.Errorf("no hover at %v with low opacity: %v vs %v", p, got, before)
+		}
+		tester.ClickAt(p)
+		if a.state.Category != -1 || !a.settingsPreview.Peek() {
+			t.Fatal("click activated a preview tile")
+		}
+	}
+	if hit((gridX+cardWidth+cardGap/2)/2, y) {
+		t.Fatal("preview intercepted a gap")
+	}
+	a.cancelSettings()
+	if hit((gridX+stepX+cardWidth/2)/2, y) {
+		t.Fatal("launcher intercepted an empty tile after preview")
+	}
+}
+
 func TestSetupFromHiddenRestoresVisibility(t *testing.T) {
 	a := newApplication()
 	a.rootItems = []scanner.Item{{Name: "Tools", Path: "tools", Key: "q", Directory: true}}
@@ -53,7 +94,7 @@ func TestSetupFromHiddenRestoresVisibility(t *testing.T) {
 	a.watchDraft.Set("")
 	a.saveSettings()
 	if !a.settingsPreview.Peek() || !a.state.Visible || a.state.Category != -1 || a.previewTheme.Peek() != "ice" || a.status.Peek() == "" {
-		t.Fatal("failed validation must keep a non-interactive preview and its draft")
+		t.Fatal("failed validation must keep a read-only preview and its draft")
 	}
 	a.saving.Set(true)
 	a.cancelSettings()

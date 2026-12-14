@@ -51,7 +51,7 @@ func (a *application) launcherView() {
 					}
 					return true
 				}, func() {
-					ui.Box().IgnoreInput(true).Style(a.tilePosition(place)).Children(func() {
+					ui.Box().Group().Style(a.tilePosition(place)).Children(func() {
 						a.tileArt(place.Key)
 					})
 				})
@@ -70,8 +70,12 @@ func (a *application) headerButton() {
 
 func (a *application) setupButton() {
 	ui.Box().Group().Style(a.headerStyle(1)).Role(ui.RoleButton).Label("Setup").
-		OnClick(a.showSettings).OnPointer(func(e ui.PointerEvent) {
-		if e.Kind == ui.PointerPress && e.Button == 1 {
+		OnClick(func() {
+			if !a.settingsPreview.Peek() {
+				a.showSettings()
+			}
+		}).OnPointer(func(e ui.PointerEvent) {
+		if e.Kind == ui.PointerPress && e.Button == 1 && !a.settingsPreview.Peek() {
 			a.showMoreMenu()
 		}
 	}).Children(func() {
@@ -99,8 +103,8 @@ func (a *application) headerStyle(column int) s.Attr {
 }
 
 type cardPalette struct {
-	background, border, text s.Color
-	radius                   float32
+	background, border, text, hover s.Color
+	radius                          float32
 }
 
 func (a *application) palette() cardPalette {
@@ -128,6 +132,9 @@ func (a *application) palette() cardPalette {
 	} else {
 		p.text = s.RGB(255, 255, 255)
 	}
+	if theme == "simple" {
+		p.hover = p.text
+	}
 	return p
 }
 
@@ -140,7 +147,7 @@ func (a *application) cardStyle() s.Attr {
 		alpha := float32(a.previewOpacity.Get()) / 100
 		return s.Of(s.Radius(p.radius*float32(a.visualScale.Get())), s.BorderWidth(1), s.BorderColor(p.border),
 			s.Background(p.background.Alpha(alpha)),
-			s.Hover(s.Background(p.background.Mix(p.text, 0.1).Alpha(min(1, alpha+0.1)))),
+			s.Hover(s.BorderColor(p.hover), s.Background(p.background.Mix(p.hover, .24).Alpha(min(1, alpha+.1)))),
 			s.Pressed(s.Background(p.background.Mix(p.border, 0.25).Alpha(0.97))))
 	}))
 }
@@ -164,7 +171,7 @@ func (a *application) launcherTile(item scanner.Item) {
 	}).Children(func() {
 		a.tileArt(item.Key)
 		ui.Show(func() bool { return sig.Get() != nil }, func() {
-			ui.Image(sig.Get()).Style(a.scaledPosition(36, 18, 56, 56))
+			ui.Image(sig.Peek()).Style(a.scaledPosition(36, 18, 56, 56))
 		})
 		ui.Show(func() bool { return sig.Get() == nil }, func() {
 			ui.Text(iconFallback(item)).Style(a.scaledPosition(36, 18, 56, 56),
@@ -276,26 +283,43 @@ func iconPixelSize() int {
 }
 
 func (a *application) updateInputRegion() {
-	if a.mainWindow == nil || !a.state.Visible || a.settingsPreview.Peek() {
+	if a.mainWindow == nil || !a.state.Visible {
 		return
 	}
+	a.mainWindow.SetInputRegion(a.inputRegions())
+}
+
+func (a *application) inputRegions() []mygo.Rectangle {
 	scale := a.visualScale.Peek()
-	regions := make([]mygo.Rectangle, 2, 2+len(a.visibleItems.Peek()))
+	preview := a.settingsPreview.Peek()
+	items := a.visibleItems.Peek()
+	count := len(items)
+	if preview {
+		count = len(launcher.KeyboardLayout)
+	}
+	regions := make([]mygo.Rectangle, 2, 2+count)
 	for column := range regions {
 		regions[column] = mygo.Rectangle{
 			X: int(float64(gridX+column*stepX) * scale), Y: int(titleY * scale),
 			Width: int(cardWidth * scale), Height: int(titleHeight * scale),
 		}
 	}
-	for _, item := range a.visibleItems.Peek() {
-		place, ok := itemPosition(item.Key)
-		if !ok {
-			continue
-		}
+	addTile := func(place launcher.LayoutItem) {
 		regions = append(regions, mygo.Rectangle{
 			X: int((gridX + place.X*stepX) * scale), Y: int((gridY + place.Y*stepY) * scale),
 			Width: int(cardWidth * scale), Height: int(cardHeight * scale),
 		})
 	}
-	a.mainWindow.SetInputRegion(regions)
+	if preview {
+		for _, place := range launcher.KeyboardLayout {
+			addTile(place)
+		}
+	} else {
+		for _, item := range items {
+			if place, ok := itemPosition(item.Key); ok {
+				addTile(place)
+			}
+		}
+	}
+	return regions
 }

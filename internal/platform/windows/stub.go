@@ -22,6 +22,8 @@ var errUnsupported = errors.New("Windows platform feature unavailable")
 
 func Launch(string, scanner.Privilege) error           { return errUnsupported }
 func OpenStandard(string) int                          { return 1 }
+func RequestElevation() (bool, error)                  { return false, nil }
+func ConfigureStartup(string, string) error            { return errUnsupported }
 func Foreground() (uintptr, int64)                     { return 0, 0 }
 func FileIcon(string, int) ([]byte, error)             { return nil, errUnsupported }
 func IsFullscreen(uintptr) bool                        { return false }

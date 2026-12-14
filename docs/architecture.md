@@ -18,10 +18,10 @@
 ## Launcher lifecycle
 
 1. The process takes MyGo's single-instance lock before creating windows.
-2. The app chooses portable `setting.ini` or the durable user-config fallback, then creates hidden frameless windows and the tray.
+2. The app loads portable `setting.ini` or the user-config fallback, scans items and decodes icons. The hidden launcher's first populated frame enables the shortcut and triggers one ready notification.
 3. A global shortcut shows one transparent, topmost, non-activating launcher window. The foreground window and monitor are captured before showing it.
 4. Temporary low-level hooks run only while the launcher is visible. They forward keys and mouse-down events without swallowing input. Modifier-only keys are ignored; `Esc`, backtick, item keys, unrelated keys, and outside clicks follow the launcher state machine.
-5. The OS input region contains only visible cards, title, and gear. During Setup the full grid is a click-through preview.
+5. The OS input region contains only visible cards, title, and gear. Setup previews hover on all 16 slots without launching items.
 6. Root folders with targets open as the second-level page. No per-category window is created. Hiding stops hooks and clears key-repeat state.
 
 The launcher keeps MyGo's native window and rendering APIs. Win32 calls stay in `internal/platform/windows`; the cross-platform core receives simple rectangles, points, and input events.

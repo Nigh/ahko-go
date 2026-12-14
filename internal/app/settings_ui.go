@@ -14,6 +14,7 @@ func (a *application) settingsView() {
 	ui.Watch(func() float64 { return a.scaleDraft.Get() }, func(scale, _ float64) {
 		if a.settingsPreview.Peek() && a.mainWindow != nil {
 			a.placeLauncher(a.settingsPreviewArea, scale)
+			a.updateInputRegion()
 		}
 	})
 
@@ -165,6 +166,9 @@ func (a *application) startupSettings() {
 			return !a.startupReady.Get() || !a.autoStartDraft.Get()
 		})
 	})
+	ui.Text("Save to authorize the task once. Windows will start ahko at sign-in without a UAC prompt.").
+		Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).
+		Hidden(func() bool { return !a.autoStartDraft.Get() || !a.autoStartAdminDraft.Get() })
 	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 		ui.Checkbox(a.autoUpdateDraft, "Check for updates automatically").Disabled(meta.UpdateManifestURL == "")
 		ui.Spacer()
