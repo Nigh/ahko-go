@@ -14,9 +14,8 @@ var DefaultKeys = []string{"1", "2", "3", "q", "w", "e", "a", "s", "d", "4", "r"
 type Privilege uint8
 
 const (
-	Inherit Privilege = iota
+	Standard Privilege = iota
 	Admin
-	Standard
 )
 
 type Item struct {
@@ -42,9 +41,9 @@ func Scan(root string) ([]Item, error) {
 		if !e.dir && strings.EqualFold(filepath.Ext(e.name), ".png") {
 			continue
 		}
-		item := newItem(e)
+		item := newItem(e, Standard)
 		if e.dir {
-			children, icon, err := scanChildren(e.path)
+			children, icon, err := scanChildren(e.path, item.Privilege)
 			if err != nil {
 				return nil, err
 			}
@@ -67,7 +66,7 @@ func Scan(root string) ([]Item, error) {
 	return items, nil
 }
 
-func scanChildren(dir string) ([]Item, string, error) {
+func scanChildren(dir string, privilege Privilege) ([]Item, string, error) {
 	entries, err := readEntries(dir)
 	if err != nil {
 		return nil, "", err
@@ -78,7 +77,7 @@ func scanChildren(dir string) ([]Item, string, error) {
 		if !e.dir && strings.EqualFold(filepath.Ext(e.name), ".png") {
 			continue
 		}
-		item := newItem(e)
+		item := newItem(e, privilege)
 		item.Icon = icons[strings.ToLower(strings.TrimSuffix(item.Name, filepath.Ext(item.Name)))]
 		items = append(items, item)
 		if len(items) == MaxItems {
@@ -132,24 +131,26 @@ func validKey(key string) bool {
 	return false
 }
 
-func newItem(e entry) Item {
-	item := Item{Name: e.name, Path: e.path, Directory: e.dir}
+func newItem(e entry, inherited Privilege) Item {
+	item := Item{Name: e.name, Path: e.path, Directory: e.dir, Privilege: inherited}
+	forceStandard := false
 	for strings.HasPrefix(item.Name, "[") {
 		prefix, rest, ok := strings.Cut(item.Name[1:], "]")
 		if !ok {
 			break
-		}
-		// A minus always wins, including when both signs are present.
-		if strings.Contains(prefix, "-") {
-			item.Privilege = Standard
-		} else if strings.Contains(prefix, "+") && item.Privilege != Standard {
-			item.Privilege = Admin
 		}
 		key := strings.ReplaceAll(strings.ReplaceAll(prefix, "+", ""), "-", "")
 		if key != "" && item.Key == "" && validKey(key) {
 			item.Key = strings.ToLower(key)
 		} else if key != "" || prefix == "" {
 			break
+		}
+		// A minus wins even when the signs are in separate prefixes.
+		if strings.Contains(prefix, "-") {
+			item.Privilege = Standard
+			forceStandard = true
+		} else if !forceStandard && strings.Contains(prefix, "+") {
+			item.Privilege = Admin
 		}
 		item.Name = rest
 	}

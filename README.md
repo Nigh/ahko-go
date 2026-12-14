@@ -8,7 +8,7 @@ Native Go + MyGo rebuild of [Nigh/ahko](https://github.com/Nigh/ahko). Windows 1
 
 Run `bash scripts/install-linux.sh` as your regular user. It installs the binary in `~/.local/libexec/ahko`, a launcher in `~/.local/bin/ahko`, a desktop entry and an icon. The launcher uses a systemd user scope so the portal can identify ahko before GTK connects. Exit any previous instance and start **ahko from the applications menu** so GNOME can identify it. Choose a trusted Watch Folder. Settings live in `$XDG_CONFIG_HOME/ahko-go/setting.ini` (default `~/.config/ahko-go/setting.ini`).
 
-Record a preferred shortcut (default Alt+Q), save and confirm the GNOME prompt. More → Setup shows the actual desktop binding, which may differ. The shortcut toggles the running launcher. If permission is declined, save to retry or launch ahko again to show it. Use the displayed keys, backquote to go back and Esc to dismiss. GNOME controls window placement.
+Record a preferred shortcut (default Alt+Q), save and confirm the GNOME prompt. Click the gear to see the actual desktop binding, which may differ. The shortcut toggles the running launcher. If permission is declined, save to retry or launch ahko again to show it. Use the displayed keys, backquote to go back and Esc to dismiss. GNOME controls window placement.
 
 Executable files run directly. Mark trusted `.desktop` entries executable for `gio launch`. Other files and folders use `gio open`. Administrator shortcuts, Windows startup tasks, fullscreen detection and updates are unavailable on Linux.
 
@@ -48,7 +48,9 @@ The launcher scans two levels only. Root folders with launch targets become cate
 
 The launcher shows at most 16 targets per page. Default keys follow `1 2 3 q w e a s d 4 r f z x c v`. Prefix a name with `[q]` to request a key. Explicit keys take priority; duplicate requests get deterministic automatic keys. Items sort by name, case-insensitively.
 
-Use `+` or `-` inside the leading brackets to set launch privileges. `[q+]Tool.lnk` requests administrator rights through Windows UAC unless ahko is already elevated. `[-q]Tool.lnk` starts from a standard user process even when ahko is elevated. If Windows cannot provide a standard user token, ahko reports an error instead of launching as administrator. Without either sign, the item uses ahko's privileges. `[+]` and `[-]` use automatic keys. If both signs appear, `-` wins. Windows still handles shortcut arguments, working directories, and any separate elevation request from the target itself.
+On Windows, ahko launches items as a standard user by default, even when ahko itself runs as administrator. Only a `+` in the item's or category's leading brackets requests administrator rights. For example, `[q+]Tool.lnk` and `[+]Tools/Tool.lnk` run as administrator, but `[+]Tools/[-q]Tool.lnk` runs as a standard user. A `-` overrides `+`. `[+]` and `[-]` use automatic keys.
+
+ahko requests elevation through UAC only when needed. If Windows cannot provide a standard user token, ahko reports an error instead of launching as administrator. Windows still handles shortcut arguments, working directories, and any separate elevation request from the target itself.
 
 ## Controls
 
@@ -58,7 +60,7 @@ Use `+` or `-` inside the leading brackets to set launch privileges. `[q+]Tool.l
 - Any other non-modifier key or outside click hides the launcher.
 - Click the title to hide the launcher at root or return to the parent page in a category.
 - Settings defaults to Simple. Pick background and border colors from the palettes or enter `#RRGGBB`. Switching to Sakura, Neon, Cyberpunk, Ice, Starry Sky, Blueprint, Magical Girl or Tarot keeps your Simple colors for later.
-- Use tray menu or **More** for Setup, Reload, and Exit.
+- Click the gear for Setup. The launcher stays on top and previews all 16 keys, including empty slots. Right-click the gear or use the tray menu for Reload and Exit.
 
 Settings select display 0 (primary), 1–9 (display order), 10 (mouse), or 11 (foreground window). Default is 10 (mouse). Full-screen launch is blocked by default. Window scale adapts to the selected work area.
 

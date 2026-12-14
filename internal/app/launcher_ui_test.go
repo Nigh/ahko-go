@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"testing"
 
 	"github.com/Nigh/ahko-go/internal/launcher"
@@ -16,7 +17,7 @@ func TestLauncherHeaderMatchesGrid(t *testing.T) {
 	for _, scale := range []float64{1, 1.5} {
 		a.visualScale.Set(scale)
 		tester.Frame()
-		header, ok := tester.Find("More menu")
+		header, ok := tester.Find("Setup")
 		first, ok1 := tester.Find("One, key 1")
 		second, ok2 := tester.Find("Two, key 2")
 		if !ok || !ok1 || !ok2 || header.X != second.X || header.W != second.W ||
@@ -66,6 +67,29 @@ func TestLauncherHeaderMatchesGrid(t *testing.T) {
 	}
 }
 
+func TestSetupGridPreview(t *testing.T) {
+	a := newApplication()
+	a.visibleItems.Set([]scanner.Item{{Name: "One", Key: "1", Path: "one"}})
+	tester := ui.NewTester(a.launcherView, launcher.LauncherBaseWidth, launcher.LauncherBaseHeight)
+	t.Cleanup(tester.Close)
+	a.settingsPreview.Set(true)
+	a.previewOpacity.Set(100)
+	tester.Frame()
+	img := tester.Image()
+	for _, place := range launcher.KeyboardLayout {
+		x, y := gridX+int(place.X*stepX), gridY+int(place.Y*stepY)
+		if img.RGBAAt(x, y+10).A < 128 || img.RGBAAt(x+10, y).A < 128 ||
+			img.RGBAAt(x+21, y+10).A != 0 || img.RGBAAt(x+85, y+30).A == 0 {
+			t.Errorf("%s: expected transparent notch, key disc and card", place.Key)
+		}
+	}
+	a.settingsPreview.Set(false)
+	tester.Frame()
+	if tester.HasExactText("Q") || !tester.HasExactText("One") {
+		t.Fatalf("after preview: %q", tester.Texts())
+	}
+}
+
 func TestThemeFrameAndShortcut(t *testing.T) {
 	a := newApplication()
 	a.visibleItems.Set([]scanner.Item{{Name: "One", Key: "q", Path: "one"}})
@@ -79,8 +103,13 @@ func TestThemeFrameAndShortcut(t *testing.T) {
 			tester.Frame()
 			key, ok := tester.Find("Q")
 			tile, found := tester.Find("One, key Q")
-			if !ok || !found || key.X < tile.X+float32(6*scale) || key.Y < tile.Y+float32(4*scale) || key.X+key.W > tile.X+tile.W/4 || key.Y+key.H > tile.Y+tile.H/4 {
-				t.Errorf("%s scale %g: shortcut %+v outside safe corner of %+v", theme, scale, key, tile)
+			center := 15 * scale
+			if theme == "simple" {
+				center = 10 * scale
+			}
+			if !ok || !found || math.Abs(float64(key.Center().X-tile.X)-center) > .75 ||
+				math.Abs(float64(key.Center().Y-tile.Y)-center) > .75 {
+				t.Errorf("%s scale %g: shortcut %+v not centered in badge on %+v", theme, scale, key, tile)
 			}
 		}
 		a.visualScale.Set(1)
@@ -115,7 +144,7 @@ func TestLauncherViewNavigatesCategory(t *testing.T) {
 
 	tester := ui.NewTester(a.launcherView, launcher.LauncherBaseWidth, launcher.LauncherBaseHeight)
 	t.Cleanup(tester.Close)
-	if !tester.HasText("ahko") || !tester.HasText("More") || !tester.HasText("Tools") {
+	if !tester.HasText("ahko") || !tester.HasText("Tools") {
 		t.Fatalf("root view texts = %q", tester.Texts())
 	}
 	if err := tester.Click("Tools, key Q"); err != nil {

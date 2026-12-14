@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/Nigh/ahko-go/internal/meta"
-	"github.com/Nigh/ahko-go/internal/platform/windows"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -13,9 +12,8 @@ import (
 
 func (a *application) settingsView() {
 	ui.Watch(func() float64 { return a.scaleDraft.Get() }, func(scale, _ float64) {
-		if a.settingsWindow != nil && a.settingsWindow.IsVisible() {
-			_, foregroundID := windows.Foreground()
-			a.positionLauncherAtScale(foregroundID, scale)
+		if a.settingsPreview.Peek() && a.mainWindow != nil {
+			a.placeLauncher(a.settingsPreviewArea, scale)
 		}
 	})
 

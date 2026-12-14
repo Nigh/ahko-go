@@ -21,7 +21,7 @@ func (a *application) createTray() {
 		ID: "ahko-go", Icon: assets.IconPNG, ToolTip: meta.Name + " " + meta.Version, Menu: a.menu,
 	})
 	if err != nil {
-		a.status.Set("System tray unavailable; use More menu: " + err.Error())
+		a.status.Set("System tray unavailable; right-click the gear: " + err.Error())
 		return
 	}
 	a.tray = tray

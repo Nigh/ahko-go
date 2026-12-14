@@ -46,17 +46,15 @@ var (
 func proc(dll *syscall.LazyDLL, name string) *syscall.LazyProc { return dll.NewProc(name) }
 
 func Launch(path string, privilege scanner.Privilege) error {
-	if privilege == scanner.Inherit {
-		return shellOpen(path, "open")
-	}
 	token := windows.GetCurrentProcessToken()
 	elevated, err := tokenElevated(token)
 	if err != nil {
 		return err
 	}
-	switch privilegeChange(privilege, elevated) {
-	case scanner.Inherit:
+	if !privilegeChange(privilege, elevated) {
 		return shellOpen(path, "open")
+	}
+	switch privilege {
 	case scanner.Admin:
 		return shellOpen(path, "runas")
 	case scanner.Standard:
@@ -66,11 +64,11 @@ func Launch(path string, privilege scanner.Privilege) error {
 	}
 }
 
-func privilegeChange(requested scanner.Privilege, elevated bool) scanner.Privilege {
-	if (requested == scanner.Admin && elevated) || (requested == scanner.Standard && !elevated) {
-		return scanner.Inherit
+func privilegeChange(requested scanner.Privilege, elevated bool) bool {
+	if elevated {
+		return requested != scanner.Admin
 	}
-	return requested
+	return requested != scanner.Standard
 }
 
 func shellOpen(path, verb string) error {
