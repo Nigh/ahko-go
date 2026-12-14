@@ -50,7 +50,7 @@ Use a disposable Watch Folder and test on Windows 10/11 amd64. Do not run startu
 - [ ] Both header buttons match the grid's fill, border, corner radius, hover and pressed states. The gap below them matches the gap between rows.
 - [ ] In Simple, pick background and border colors, enter HEX and reset each. Preview all eight patterned themes on cards and headers. Switch back to check Simple colors, then check Cancel, Save and Reload.
 - [ ] Compare 1% and 100% background opacity. Borders stay visible, no extra outer fill appears, and shortcut keys stay inside the artwork at each scale.
-- [ ] Start ahko once normally and once as administrator. In both cases, check Task Manager's Elevated column for copies of a test executable: `[q+]Tool.exe` and `[+]Tools/Tool.exe` should show Yes; `[w-]Tool.exe`, `[e]Tool.exe` and `[+]Tools/[-]Tool.exe` should show No. Cancel an elevation prompt and verify that no fallback process starts.
+- [ ] Launch normally and decline UAC. Verify an error appears and ahko exits without a tray icon. Launch again and approve UAC. Check Task Manager's Elevated column: `[q+]Tool.exe` and `[+]Tools/Tool.exe` should show Yes; `[w-]Tool.exe`, `[e]Tool.exe` and `[+]Tools/[-]Tool.exe` should show No.
 - [ ] Empty grid spaces pass clicks to the underlying app.
 - [ ] Launcher does not activate or steal focus.
 - [ ] All explicit and automatic item keys work.
@@ -68,7 +68,7 @@ Use a disposable Watch Folder and test on Windows 10/11 amd64. Do not run startu
 - [ ] In every theme, hover populated and empty preview keys. Check that clicking does not launch items. Close Setup and verify normal hover and activation resume. Right-click the gear to access the tray commands.
 - [ ] Config save, legacy INI migration, and Reload preserve settings.
 - [ ] Repeated show/hide/category cycles do not grow handles or memory continuously.
-- [ ] In a disposable Windows account, accept and cancel manual launch elevation. Check normal and highest-privilege tasks at next sign-in without UAC, moved EXE repair and disabling startup.
+- [ ] In a disposable Windows administrator account, save settings over a legacy standard task. Verify highest privileges at next sign-in without UAC, moved EXE repair and disabling startup.
 - [ ] Update installs only after approval; invalid hash/archive, timeout, and failed restart preserve and relaunch the prior EXE.
 - [ ] A clean Windows account can run the single EXE without AutoHotkey or developer tools.
 

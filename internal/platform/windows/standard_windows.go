@@ -20,9 +20,8 @@ func tokenElevated(token windows.Token) (bool, error) {
 	return elevated != 0, nil
 }
 
-// RequestElevation returns true only when a new process took over. Declining
-// UAC leaves the current process available for standard-user launches.
-func RequestElevation() (bool, error) {
+// RequireAdministrator reports whether an elevated process took over.
+func RequireAdministrator() (bool, error) {
 	elevated, err := tokenElevated(windows.GetCurrentProcessToken())
 	if err != nil || elevated {
 		return false, err
@@ -31,52 +30,76 @@ func RequestElevation() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	err = shellOpen(exe, "runas")
+	return elevateLauncher(exe, os.Args[1:], shellOpen)
+}
+
+func elevateLauncher(exe string, args []string, open func(string, string, ...string) error) (bool, error) {
+	// Never loop if Windows starts the replacement without elevation.
+	// Update confirmation must also retain the process the updater monitors.
+	if len(args) != 0 && (args[0] == "--elevated" || args[0] == "--confirm-update") {
+		return false, errors.New("ahko requires administrator privileges.")
+	}
+	err := open(exe, "runas", "--elevated")
 	if errors.Is(err, windows.ERROR_CANCELLED) {
-		return false, nil
+		return false, errors.New("Administrator permission was denied. ahko cannot start without it.")
 	}
 	return err == nil, err
 }
 
-// ShellExecuteEx cannot take a token. Run the same Shell operation in a
-// short-lived copy of ahko using the current user's filtered UAC token.
+// Inherit the desktop shell's standard token instead of assigning its
+// in-use token to a new process. The helper checks its own token again.
 func launchStandard(token windows.Token, path string) error {
-	limited, err := token.GetLinkedToken()
+	var pid uint32
+	if _, err := windows.GetWindowThreadProcessId(windows.GetShellWindow(), &pid); err != nil {
+		return fmt.Errorf("locate desktop shell: %w", err)
+	}
+	parent, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_CREATE_PROCESS, false, pid)
 	if err != nil {
-		return fmt.Errorf("obtain standard user token: %w", err)
+		return fmt.Errorf("open desktop shell: %w", err)
+	}
+	defer windows.CloseHandle(parent)
+	var limited windows.Token
+	if err := windows.OpenProcessToken(parent, windows.TOKEN_QUERY, &limited); err != nil {
+		return fmt.Errorf("query desktop shell token: %w", err)
 	}
 	defer limited.Close()
 	if err := requireStandard(limited); err != nil {
 		return err
 	}
+	current, err := token.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	desktop, err := limited.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	if !current.User.Sid.Equals(desktop.User.Sid) {
+		return fmt.Errorf("desktop belongs to another user: %w", windows.ERROR_ACCESS_DENIED)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	app, err := windows.UTF16PtrFromString(exe)
+	_, handle, err := syscall.StartProcess(exe, []string{exe, "--open-standard", path}, &syscall.ProcAttr{
+		Env:   os.Environ(),
+		Files: []uintptr{0, 0, 0},
+		Sys: &syscall.SysProcAttr{
+			ParentProcess:    syscall.Handle(parent),
+			NoInheritHandles: true,
+			CreationFlags:    windows.CREATE_NO_WINDOW,
+		},
+	})
 	if err != nil {
-		return err
+		return fmt.Errorf("start standard user helper: %w", err)
 	}
-	args, err := windows.UTF16PtrFromString(windows.ComposeCommandLine([]string{exe, "--open-standard", path}))
-	if err != nil {
-		return err
-	}
-	var si windows.StartupInfo
-	si.Cb = uint32(unsafe.Sizeof(si))
-	var pi windows.ProcessInformation
-	create := windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateProcessWithTokenW")
-	ok, _, callErr := create.Call(uintptr(limited), 0, uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(args)),
-		windows.CREATE_NO_WINDOW, 0, 0, uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi)))
-	if ok == 0 {
-		return fmt.Errorf("start standard user helper: %w", callErr)
-	}
-	windows.CloseHandle(pi.Thread)
-	defer windows.CloseHandle(pi.Process)
-	if _, err := windows.WaitForSingleObject(pi.Process, windows.INFINITE); err != nil {
+	process := windows.Handle(handle)
+	defer windows.CloseHandle(process)
+	if _, err := windows.WaitForSingleObject(process, windows.INFINITE); err != nil {
 		return err
 	}
 	var code uint32
-	if err := windows.GetExitCodeProcess(pi.Process, &code); err != nil {
+	if err := windows.GetExitCodeProcess(process, &code); err != nil {
 		return err
 	}
 	if code != 0 {

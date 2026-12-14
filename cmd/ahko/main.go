@@ -11,18 +11,6 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// Helpers exit before startup. Login and update restarts must retain their
-// inherited token; relaunching would also invalidate the updater's process handle.
-func shouldRequestElevation(args []string) bool {
-	if len(args) > 0 {
-		switch args[0] {
-		case windows.StartupTaskMarker, "--confirm-update", "--restart-after-update":
-			return false
-		}
-	}
-	return true
-}
-
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -56,15 +44,14 @@ func main() {
 			}
 		}
 	}
-	if shouldRequestElevation(os.Args[1:]) {
-		relaunched, err := windows.RequestElevation()
-		if err != nil {
-			update.ShowUpdateError(fmt.Sprintf("Could not request administrator privileges: %v", err))
-			os.Exit(1)
-		}
-		if relaunched {
-			return
-		}
+	// Helpers exit above. Every launcher entry point requires elevation.
+	relaunched, err := windows.RequireAdministrator()
+	if err != nil {
+		update.ShowUpdateError(err.Error())
+		os.Exit(1)
+	}
+	if relaunched {
+		return
 	}
 	mygo.App.SetName(meta.Name)
 	mygo.App.SetVersion(meta.Version)

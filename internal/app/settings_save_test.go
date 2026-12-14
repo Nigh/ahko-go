@@ -111,23 +111,33 @@ func TestAppearancePreviewAndCancel(t *testing.T) {
 	}
 }
 
+func TestAdministratorStartupOption(t *testing.T) {
+	a := newApplication()
+	a.startupReady.Set(true)
+	tester := ui.NewTester(a.startupSettings, 600, 240)
+	t.Cleanup(tester.Close)
+	if err := tester.Click("Start with Windows as administrator"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.autoStartDraft.Get() || !tester.HasText("Windows will start ahko at sign-in") {
+		t.Fatal("enabling startup did not show the sign-in notice")
+	}
+}
+
 func TestBeginSettingsUsesStartupTaskState(t *testing.T) {
 	a := newApplication()
 	a.cfg.AutoStart = false
-	a.cfg.AutoStartAdmin = false
 	a.startupOn = true
-	a.startupAdmin = true
 	a.startupReady.Set(true)
 	a.beginSettings()
-	if !a.autoStartDraft.Get() || !a.autoStartAdminDraft.Get() {
+	if !a.autoStartDraft.Get() {
 		t.Fatal("settings ignored current startup task state")
 	}
 
 	a.startupReady.Set(false)
 	a.cfg.AutoStart = true
-	a.cfg.AutoStartAdmin = true
 	a.beginSettings()
-	if !a.autoStartDraft.Get() || !a.autoStartAdminDraft.Get() {
+	if !a.autoStartDraft.Get() {
 		t.Fatal("settings ignored saved values while startup task state was unavailable")
 	}
 }

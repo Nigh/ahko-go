@@ -67,7 +67,6 @@ type application struct {
 	startupReady              *ui.Signal[bool]
 	startupLoadID             uint64
 	startupOn                 bool
-	startupAdmin              bool
 	updateBusy                bool
 	visualScale               *ui.Signal[float64]
 	colors                    *ui.Memo[cardPalette]
@@ -81,11 +80,9 @@ type application struct {
 	showAtDraft               *ui.Signal[string]
 	fullscreenDraft           *ui.Signal[bool]
 	autoStartDraft            *ui.Signal[bool]
-	autoStartAdminDraft       *ui.Signal[bool]
 	autoUpdateDraft           *ui.Signal[bool]
 	scaleDraft                *ui.Signal[float64]
 	previewBorder             *ui.Signal[string]
-	art                       themeCanvases
 	previewOpacity            *ui.Signal[float64]
 	previewTheme              *ui.Signal[string]
 	previewBackground         *ui.Signal[string]
@@ -106,28 +103,27 @@ func Run() error {
 func newApplication() *application {
 	defaults := config.Defaults()
 	return &application{
-		cfg:                 defaults,
-		settingsPreview:     ui.NewSignal(false),
-		visualScale:         ui.NewSignal(1.0),
-		visibleItems:        ui.NewSignalFunc[[]scanner.Item](nil, nil),
-		title:               ui.NewSignal(meta.Name),
-		status:              ui.NewSignal(""),
-		watchDraft:          ui.NewSignal(""),
-		shortcutDraft:       ui.NewSignal(ui.KeyShortcut{}),
-		shortcutStatus:      ui.NewSignal("Save to request a shortcut from your desktop."),
-		showAtDraft:         ui.NewSignal("10 — Mouse display"),
-		fullscreenDraft:     ui.NewSignal(false),
-		autoStartDraft:      ui.NewSignal(false),
-		autoStartAdminDraft: ui.NewSignal(false),
-		startupReady:        ui.NewSignal(false),
-		autoUpdateDraft:     ui.NewSignal(false),
-		scaleDraft:          ui.NewSignal(defaults.Scale),
-		previewBorder:       ui.NewSignal(defaults.Border),
-		previewOpacity:      ui.NewSignal(float64(defaults.Opacity)),
-		previewTheme:        ui.NewSignal(defaults.Theme),
-		previewBackground:   ui.NewSignal(defaults.Background),
-		saving:              ui.NewSignal(false),
-		iconSignals:         make(map[string]*ui.Signal[*ui.Bitmap]),
+		cfg:               defaults,
+		settingsPreview:   ui.NewSignal(false),
+		visualScale:       ui.NewSignal(1.0),
+		visibleItems:      ui.NewSignalFunc[[]scanner.Item](nil, nil),
+		title:             ui.NewSignal(meta.Name),
+		status:            ui.NewSignal(""),
+		watchDraft:        ui.NewSignal(""),
+		shortcutDraft:     ui.NewSignal(ui.KeyShortcut{}),
+		shortcutStatus:    ui.NewSignal("Save to request a shortcut from your desktop."),
+		showAtDraft:       ui.NewSignal("10 — Mouse display"),
+		fullscreenDraft:   ui.NewSignal(false),
+		autoStartDraft:    ui.NewSignal(false),
+		startupReady:      ui.NewSignal(false),
+		autoUpdateDraft:   ui.NewSignal(false),
+		scaleDraft:        ui.NewSignal(defaults.Scale),
+		previewBorder:     ui.NewSignal(defaults.Border),
+		previewOpacity:    ui.NewSignal(float64(defaults.Opacity)),
+		previewTheme:      ui.NewSignal(defaults.Theme),
+		previewBackground: ui.NewSignal(defaults.Background),
+		saving:            ui.NewSignal(false),
+		iconSignals:       make(map[string]*ui.Signal[*ui.Bitmap]),
 	}
 }
 
@@ -766,7 +762,7 @@ func (a *application) loadStartupStatus() {
 	id, path := a.startupLoadID, a.exePath
 	a.startupReady.Set(false)
 	go func() {
-		enabled, elevated, err := windows.StartupStatus(path)
+		enabled, _, err := windows.StartupStatus(path)
 		a.settingsWindow.Update(func() {
 			if id != a.startupLoadID {
 				return
@@ -775,11 +771,10 @@ func (a *application) loadStartupStatus() {
 				a.status.Set("Startup task status: " + err.Error())
 				return
 			}
-			a.startupOn, a.startupAdmin = enabled, elevated
+			a.startupOn = enabled
 			a.startupReady.Set(true)
 			if a.settingsPreview.Peek() {
 				a.autoStartDraft.Set(enabled)
-				a.autoStartAdminDraft.Set(elevated)
 			}
 		})
 	}()
@@ -832,7 +827,7 @@ func (a *application) saveSettings() {
 	next.ShowAt = showAt
 	next.Fullscreen = a.fullscreenDraft.Get()
 	next.AutoStart = a.autoStartDraft.Get()
-	next.AutoStartAdmin = next.AutoStart && a.autoStartAdminDraft.Get()
+	next.AutoStartAdmin = next.AutoStart
 	next.AutoUpdate = a.autoUpdateDraft.Get()
 	next.Scale = scale
 	next.Opacity = uint8(opacity)
@@ -922,10 +917,8 @@ func (a *application) beginSettings() {
 	a.showAtDraft.Set(showAtLabel(a.cfg.ShowAt))
 	a.fullscreenDraft.Set(a.cfg.Fullscreen)
 	a.autoStartDraft.Set(a.cfg.AutoStart)
-	a.autoStartAdminDraft.Set(a.cfg.AutoStartAdmin)
 	if a.startupReady.Get() {
 		a.autoStartDraft.Set(a.startupOn)
-		a.autoStartAdminDraft.Set(a.startupAdmin)
 	}
 	a.autoUpdateDraft.Set(a.cfg.AutoUpdate)
 	a.scaleDraft.Set(a.cfg.Scale)

@@ -42,11 +42,6 @@ const (
 	layerCount
 )
 
-type themeCanvases struct {
-	artKey
-	tile, header [layerCount]*ui.Canvas
-}
-
 func (a *application) themeArt(tile bool) {
 	ui.Show(func() bool { return tile || a.previewTheme.Get() != "simple" }, func() {
 		for layer := range layerCount {
@@ -63,40 +58,32 @@ func (a *application) themeArt(tile bool) {
 				box.Style(s.Opacity(0), s.GroupHover(s.Opacity(1)))
 			}
 			ui.Watch(func() artKey { return artKey{a.previewTheme.Get(), a.colors.Get()} }, func(key, _ artKey) {
-				if a.art.artKey != key {
-					a.art = themeCanvases{artKey: key}
-				}
+				// Paint all layers into the first window frame, without depending
+				// on offscreen textures created while the window is hidden.
 				box.Draw(func(p *ui.Painter, bounds ui.Rect) {
-					if key.theme == "simple" {
-						scale := bounds.W / (2 * cardWidth)
-						p.Transform(ui.Matrix{A: scale, D: scale, X: bounds.X, Y: bounds.Y}, func() {
-							d := cardArtwork{Painter: p, edge: key.border}
-							d.simpleTile(layer, key)
-						})
-						return
-					}
-					canvas, height := &a.art.tile[layer], cardHeight
+					height := cardHeight
 					if !tile {
-						canvas, height = &a.art.header[layer], titleHeight
+						height = titleHeight
 					}
-					if *canvas == nil {
-						*canvas = ui.NewCanvas(2*cardWidth, 2*height)
-						(*canvas).Draw(p, func(cp *ui.Painter) {
-							d := cardArtwork{cp, ui.Rect{W: 2 * cardWidth, H: float32(2 * height)}, 2 * key.radius, key.border}
-							switch layer {
-							case backgroundLayer:
-								d.background(key.theme, key.background)
-							case hoverLayer:
-								d.highlight(key)
-							case frameLayer:
-								d.drawFrame(key.theme)
-								if tile {
-									d.shortcutBadge(key)
-								}
+					scale := bounds.W / (2 * cardWidth)
+					p.Transform(ui.Matrix{A: scale, D: scale, X: bounds.X, Y: bounds.Y}, func() {
+						d := cardArtwork{p, ui.Rect{W: 2 * cardWidth, H: float32(2 * height)}, 2 * key.radius, key.border}
+						if key.theme == "simple" {
+							d.simpleTile(layer, key)
+							return
+						}
+						switch layer {
+						case backgroundLayer:
+							d.background(key.theme, key.background)
+						case hoverLayer:
+							d.highlight(key)
+						case frameLayer:
+							d.drawFrame(key.theme)
+							if tile {
+								d.shortcutBadge(key)
 							}
-						})
-					}
-					p.Image((*canvas).Bitmap(), bounds, ui.FillBox)
+						}
+					})
 				})
 			})
 		}
