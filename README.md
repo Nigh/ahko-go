@@ -48,11 +48,11 @@ The launcher scans two levels only. Root folders with launch targets become cate
 
 The launcher shows at most 16 targets per page. Default keys follow `1 2 3 q w e a s d 4 r f z x c v`. Prefix a name with `[q]` to request a key. Explicit keys take priority; duplicate requests get deterministic automatic keys. Items sort by name, case-insensitively.
 
-On Windows, ahko launches items as a standard user by default, even when ahko itself runs as administrator. Only a `+` in the item's or category's leading brackets requests administrator rights. For example, `[q+]Tool.lnk` and `[+]Tools/Tool.lnk` run as administrator, but `[+]Tools/[-q]Tool.lnk` runs as a standard user. A `-` overrides `+`. `[+]` and `[-]` use automatic keys.
+On Windows, ahko launches items as a standard user by default, even when ahko itself runs as administrator. A `+` in the item's or category's leading brackets tells ahko to request administrator rights. For example, `[q+]Tool.lnk` and `[+]Tools/Tool.lnk` run as administrator, but `[+]Tools/[-q]Tool.lnk` starts as a standard user. A `-` overrides `+` without blocking the program's own UAC request. Canceling the prompt stops the launch attempt without a retry. `[+]` and `[-]` use automatic keys.
 
-Manual Windows launches request UAC elevation unless already elevated. Cancel to continue as a standard user. If Windows cannot provide a standard user token, ahko reports an error instead of launching a standard item as administrator.
+On Windows, ahko requests administrator privileges through UAC unless already elevated. If you decline, ahko shows an error and exits. If Windows cannot provide a standard user token, ahko reports an error instead of launching a standard item as administrator.
 
-For elevated startup, use an administrator account, select **Start with Windows** and **Run startup task as administrator**, save, and approve elevation if prompted. Task Scheduler then starts ahko at sign-in with highest privileges without another UAC prompt. Select only the first option for standard startup. Keep the executable in a fixed location other users cannot modify.
+For startup at sign-in, select **Start with Windows as administrator** and save. Save again to upgrade an existing standard task. Keep the executable in a fixed location other users cannot modify.
 
 ahko scans the folder, loads icons and draws the hidden launcher's first frame before enabling the shortcut and sending a ready notification. In Setup, hovering highlights even empty slots without activating items.
 

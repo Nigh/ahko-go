@@ -3,6 +3,7 @@
 package windows
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,10 +44,62 @@ func TestPrivilegeChange(t *testing.T) {
 	}
 }
 
+func TestLauncherElevation(t *testing.T) {
+	for _, tc := range []struct {
+		arg                      string
+		err                      error
+		wantPrompt, wantRelaunch bool
+	}{
+		{"", nil, true, true},
+		{"", fmt.Errorf("runas: %w", windows.ERROR_CANCELLED), true, false},
+		{StartupTaskMarker, windows.ERROR_ACCESS_DENIED, true, false},
+		{"--elevated", nil, false, false},
+		{"--confirm-update", nil, false, false},
+	} {
+		prompted := false
+		relaunched, err := elevateLauncher("ahko.exe", []string{tc.arg}, func(path, verb string, args ...string) error {
+			prompted = true
+			if path != "ahko.exe" || verb != "runas" || len(args) != 1 || args[0] != "--elevated" {
+				t.Fatalf("unexpected elevation request: %s %s %v", path, verb, args)
+			}
+			return tc.err
+		})
+		if prompted != tc.wantPrompt || relaunched != tc.wantRelaunch || (err == nil) != tc.wantRelaunch {
+			t.Errorf("%q (%v): prompted=%v relaunched=%v err=%v", tc.arg, tc.err, prompted, relaunched, err)
+		}
+	}
+}
+
+func TestElevationRetry(t *testing.T) {
+	for _, tc := range []struct {
+		verb string
+		err  error
+		want bool
+	}{
+		{"open", windows.ERROR_ELEVATION_REQUIRED, true},
+		{"runas", windows.ERROR_ELEVATION_REQUIRED, false},
+		{"open", windows.ERROR_CANCELLED, false},
+		{"open", windows.ERROR_ACCESS_DENIED, false},
+	} {
+		if got := needsElevationRetry(tc.verb, tc.err); got != tc.want {
+			t.Errorf("%s: %v: retry = %v, want %v", tc.verb, tc.err, got, tc.want)
+		}
+	}
+}
+
 func TestRequireStandardRejectsUnknownToken(t *testing.T) {
 	if err := requireStandard(0); err == nil {
 		t.Fatal("accepted an invalid token as a standard user")
 	}
+}
+
+func TestDesktopHelperShortcut(t *testing.T) {
+	if windows.GetShellWindow() == 0 {
+		t.Skip("no interactive shell")
+	}
+	testShortcut(t, "standard helper.lnk", func(path string, _ scanner.Privilege) error {
+		return launchStandard(windows.GetCurrentProcessToken(), path)
+	})
 }
 
 func TestStandardShortcut(t *testing.T) {
@@ -59,14 +112,12 @@ func TestStandardShortcut(t *testing.T) {
 		if code := OpenStandard(""); code != int(windows.ERROR_ACCESS_DENIED) {
 			t.Fatalf("elevated helper returned %d, want access denied", code)
 		}
-		linked, err := token.GetLinkedToken()
-		if err != nil {
-			t.Skipf("no linked UAC token: %v", err)
+		if windows.GetShellWindow() == 0 {
+			t.Skip("no interactive shell")
 		}
-		linked.Close()
 	}
-	testShortcut(t, "target.lnk")
-	testShortcut(t, "[-]target.lnk")
+	testShortcut(t, "target.lnk", Launch)
+	testShortcut(t, "[-]target.lnk", Launch)
 }
 
 func TestWorkingDirectory(t *testing.T) {
@@ -82,7 +133,7 @@ func TestWorkingDirectory(t *testing.T) {
 	}
 }
 
-func testShortcut(t *testing.T, name string) {
+func testShortcut(t *testing.T, name string, launch func(string, scanner.Privilege) error) {
 	t.Helper()
 	root := t.TempDir()
 	workdir := filepath.Join(root, "start here")
@@ -114,7 +165,7 @@ func testShortcut(t *testing.T, name string) {
 	if len(items) != 1 || items[0].Path != link || items[0].Privilege != scanner.Standard {
 		t.Fatalf("expected standard-user shortcut %q, got %+v", link, items)
 	}
-	if err := Launch(items[0].Path, items[0].Privilege); err != nil {
+	if err := launch(items[0].Path, items[0].Privilege); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)

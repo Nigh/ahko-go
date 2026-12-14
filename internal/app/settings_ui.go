@@ -160,15 +160,10 @@ func appearanceSlider(label string, value *ui.Signal[float64], min, max, step fl
 
 func (a *application) startupSettings() {
 	ui.Text("Startup and updates").Style(s.FontSize(16), s.FontWeight(s.Semibold))
-	ui.Row().Style(s.Gap(16), s.Wrap(true)).Children(func() {
-		ui.Checkbox(a.autoStartDraft, "Start with Windows").Disabled(func() bool { return !a.startupReady.Get() })
-		ui.Checkbox(a.autoStartAdminDraft, "Run startup task as administrator").Disabled(func() bool {
-			return !a.startupReady.Get() || !a.autoStartDraft.Get()
-		})
-	})
-	ui.Text("Save to authorize the task once. Windows will start ahko at sign-in without a UAC prompt.").
+	ui.Checkbox(a.autoStartDraft, "Start with Windows as administrator").Disabled(func() bool { return !a.startupReady.Get() })
+	ui.Text("Windows will start ahko at sign-in without a UAC prompt.").
 		Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).
-		Hidden(func() bool { return !a.autoStartDraft.Get() || !a.autoStartAdminDraft.Get() })
+		Hidden(func() bool { return !a.autoStartDraft.Get() })
 	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 		ui.Checkbox(a.autoUpdateDraft, "Check for updates automatically").Disabled(meta.UpdateManifestURL == "")
 		ui.Spacer()

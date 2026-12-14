@@ -117,15 +117,17 @@ func TestSetupGridPreview(t *testing.T) {
 }
 
 func TestThemeFrameAndShortcut(t *testing.T) {
-	a := newApplication()
-	a.visibleItems.Set([]scanner.Item{{Name: "One", Key: "q", Path: "one"}})
-	tester := ui.NewTester(a.launcherView, 480, 690)
-	t.Cleanup(tester.Close)
 	for _, theme := range []string{"sakura", "neon", "cyberpunk", "ice", "starry", "blueprint", "magical", "tarot", "simple"} {
+		a := newApplication()
+		a.visibleItems.Set([]scanner.Item{{Name: "One", Key: "q", Path: "one"}})
 		a.previewTheme.Set(theme)
+		a.previewOpacity.Set(1)
+		tester := ui.NewTester(a.launcherView, 480, 690)
+		t.Cleanup(tester.Close)
+		img := tester.Image()
+		tile, _ := tester.Find("One, key Q")
 		for _, scale := range []float64{.5, 1, 2} {
 			a.visualScale.Set(scale)
-			a.previewOpacity.Set(1)
 			tester.Frame()
 			key, ok := tester.Find("Q")
 			tile, found := tester.Find("One, key Q")
@@ -138,10 +140,6 @@ func TestThemeFrameAndShortcut(t *testing.T) {
 				t.Errorf("%s scale %g: shortcut %+v not centered in badge on %+v", theme, scale, key, tile)
 			}
 		}
-		a.visualScale.Set(1)
-		tester.Frame()
-		img := tester.Image()
-		tile, _ := tester.Find("One, key Q")
 		for _, pos := range [][2]int{{gridX, titleY + 19}, {int(tile.X), int(tile.Y) + 64}} {
 			x, y := pos[0], pos[1]
 			var edge uint8

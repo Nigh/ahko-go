@@ -74,7 +74,7 @@ func privilegeChange(requested scanner.Privilege, elevated bool) bool {
 	return requested != scanner.Standard
 }
 
-func shellOpen(path, verb string) error {
+func shellOpen(path, verb string, args ...string) error {
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return err
@@ -88,8 +88,17 @@ func shellOpen(path, verb string) error {
 		}
 	}
 	info := shellExecuteInfo{Size: uint32(unsafe.Sizeof(shellExecuteInfo{})), Mask: shellExecuteNoCloseProcess | shellExecuteNoAsync, Verb: v, File: p, Directory: work, Show: 1}
+	if len(args) != 0 {
+		info.Parameters, err = syscall.UTF16PtrFromString(windows.ComposeCommandLine(args))
+		if err != nil {
+			return err
+		}
+	}
 	r, _, callErr := proc(shell32, "ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
 	if r == 0 {
+		if needsElevationRetry(verb, callErr) {
+			return shellOpen(path, "runas")
+		}
 		if callErr != syscall.Errno(0) {
 			if strings.EqualFold(filepath.Ext(path), ".ahk") && callErr == syscall.Errno(1155) {
 				return fmt.Errorf("launch %q: no application is associated with .ahk files", path)
@@ -102,6 +111,10 @@ func shellOpen(path, verb string) error {
 		syscall.CloseHandle(syscall.Handle(info.Process))
 	}
 	return nil
+}
+
+func needsElevationRetry(verb string, err error) bool {
+	return verb == "open" && err == windows.ERROR_ELEVATION_REQUIRED
 }
 
 func workingDirectory(path string) string {

@@ -56,10 +56,9 @@ func (a *application) applySettings(next config.Config, newAccel string) error {
 				return
 			}
 			taskChanged = taskErr == nil && (next.AutoStart != oldEnabled ||
-				next.AutoStart && (next.AutoStartAdmin != oldElevated || !matches))
+				next.AutoStart && (!oldElevated || !matches))
 			if taskChanged {
-				elevated := next.AutoStart && next.AutoStartAdmin
-				if err := windows.SetStartup(a.exePath, next.AutoStart, elevated); err != nil {
+				if err := windows.SetStartup(a.exePath, next.AutoStart, next.AutoStartAdmin); err != nil {
 					a.finishSettingsSave(registeredNew, newAccel, fmt.Errorf("update startup task: %w", err))
 					return
 				}
@@ -86,7 +85,7 @@ func (a *application) applySettings(next config.Config, newAccel string) error {
 				a.hotkeyAccel, a.hotkeySpec = newAccel, spec
 			}
 			if manageStartup {
-				a.startupOn, a.startupAdmin = next.AutoStart, next.AutoStartAdmin
+				a.startupOn = next.AutoStart
 			}
 			a.configErr = nil
 			a.saving.Set(false)

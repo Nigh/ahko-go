@@ -1,18 +1,21 @@
+//go:build windows
+
 package main
 
-import "testing"
+import (
+	"os"
+	"testing"
+
+	platform "github.com/Nigh/ahko-go/internal/platform/windows"
+	"golang.org/x/sys/windows"
+)
 
 func TestStartupElevation(t *testing.T) {
-	if !shouldRequestElevation(nil) {
-		t.Fatal("manual launch skipped UAC")
-	}
-	for _, args := range [][]string{
-		{"--ahko-startup-task"},
-		{"--confirm-update", "token"},
-		{"--restart-after-update"},
-	} {
-		if shouldRequestElevation(args) {
-			t.Errorf("%q must retain inherited privileges", args)
-		}
+	original := os.Args
+	defer func() { os.Args = original }()
+	os.Args = []string{original[0], "--elevated"}
+	elevated := windows.GetCurrentProcessToken().IsElevated()
+	if relaunched, err := platform.RequireAdministrator(); relaunched || (err == nil) != elevated {
+		t.Fatalf("elevated=%v, relaunched=%v, startup error=%v", elevated, relaunched, err)
 	}
 }
