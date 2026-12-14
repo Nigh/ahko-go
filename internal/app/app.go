@@ -59,7 +59,7 @@ type application struct {
 	hookStop                  func()
 	reloadID                  uint64
 	quitting                  bool
-	firstRun                  bool
+	ready                     bool
 	settingsPreview           *ui.Signal[bool]
 	settingsPreviewArea       mygo.Rectangle
 	settingsPreviewWasVisible bool
@@ -133,27 +133,30 @@ func newApplication() *application {
 
 func (a *application) start() {
 	a.exePath, _ = os.Executable()
-	path, err := resolveConfigPath()
-	if err != nil {
-		a.status.Set("Cannot choose configuration folder: " + err.Error())
-	} else {
-		a.configPath = path
-		loaded, err := config.Load(path)
-		switch {
-		case err == nil:
-			a.cfg = loaded
-		case errors.Is(err, fs.ErrNotExist):
-			a.firstRun = true
-		case err != nil:
-			a.configErr = err
-			a.firstRun = true
-			a.status.Set("Configuration could not be read: " + err.Error())
+	a.settingsWindow = mygo.NewWindow(mygo.WindowOptions{
+		Title: "ahko Settings", Width: 680, Height: 680, MinWidth: settingsMinWidth, MinHeight: settingsMinHeight,
+		Hidden: true, Content: ui.View(a.settingsView),
+	})
+	a.settingsWindow.OnClose(func(e *mygo.CloseEvent) {
+		if a.quitting {
+			return
 		}
+		e.PreventDefault()
+		a.cancelSettings()
+	})
+	a.reload(true)
+	if token := update.ConfirmationToken(); token != "" {
+		a.settingsWindow.Update(func() {
+			if err := update.ConfirmReplacement(token); err != nil {
+				a.status.Set("Update rollback file could not be removed: " + err.Error())
+			}
+		})
 	}
-	if a.cfg.AutoStartAdmin && !a.cfg.AutoStart {
-		a.cfg.AutoStartAdmin = false
-	}
-	a.resetAppearance()
+}
+
+// MyGo draws a hidden window's first frame once. Mount only after the scan
+// has populated the grid, so readiness cannot refer to an empty frame.
+func (a *application) createLauncher() {
 	a.mainWindow = mygo.NewWindow(mygo.WindowOptions{
 		Title: meta.Name, Width: launcher.LauncherBaseWidth, Height: launcher.LauncherBaseHeight,
 		Hidden: true, Frameless: true, Transparent: true, AlwaysOnTop: true,
@@ -170,30 +173,43 @@ func (a *application) start() {
 		e.PreventDefault()
 		a.hideLauncher()
 	})
-	a.settingsWindow = mygo.NewWindow(mygo.WindowOptions{
-		Title: "ahko Settings", Width: 680, Height: 680, MinWidth: settingsMinWidth, MinHeight: settingsMinHeight,
-		Hidden: true, Content: ui.View(a.settingsView),
-	})
-	a.settingsWindow.OnClose(func(e *mygo.CloseEvent) {
-		if a.quitting {
+	if a.menu == nil {
+		a.createTray()
+		mygo.Screen.OnDisplaysChanged(a.displaysChanged)
+		a.loadStartupStatus()
+	}
+}
+
+func (a *application) launcherReady(id uint64, initial bool) {
+	if a.quitting || id != a.reloadID {
+		return
+	}
+	if err := a.registerCurrentHotkey(); err != nil {
+		if linuxDesktop {
+			if strings.Contains(err.Error(), "Error.NotAllowed") {
+				a.shortcutStatus.Set("Quit ahko and reopen it from the applications menu to request a shortcut.")
+			} else {
+				a.shortcutStatus.Set("Run ahko again to show it. Shortcut unavailable: " + err.Error())
+			}
+		} else {
+			a.status.Set("Global shortcut could not be registered: " + err.Error())
+			a.showSettings()
 			return
 		}
-		e.PreventDefault()
-		a.cancelSettings()
-	})
-	if !linuxDesktop {
-		a.registerCurrentHotkey()
 	}
-	a.createTray()
-	mygo.Screen.OnDisplaysChanged(a.displaysChanged)
-	a.loadStartupStatus()
-	a.reload(true)
-	if token := update.ConfirmationToken(); token != "" {
-		a.mainWindow.Update(func() {
-			if err := update.ConfirmReplacement(token); err != nil {
-				a.status.Set("Update rollback file could not be removed: " + err.Error())
-			}
+	if !a.ready {
+		a.ready = true
+		if linuxDesktop && initial {
+			a.showLauncher()
+		}
+		n := mygo.NewNotification(mygo.NotificationOptions{
+			ID: "launcher-ready", Title: meta.Name, Body: "Launcher ready.",
 		})
+		go func() {
+			if err := n.Show(); err != nil {
+				a.settingsWindow.Update(func() { a.status.Set("Ready notification failed: " + err.Error()) })
+			}
+		}()
 	}
 }
 
@@ -313,25 +329,39 @@ func (a *application) onHotkey() {
 
 func (a *application) reload(initial bool) {
 	if !initial {
-		a.loadStartupStatus()
-	}
-	if a.configPath == "" {
-		if initial {
+		if a.configPath == "" {
 			a.showSettings()
+			return
 		}
-		return
+		a.loadStartupStatus()
 	}
 	a.reloadID++
 	id, path := a.reloadID, a.configPath
 	iconSize := iconPixelSize()
 	go func() {
+		if initial {
+			var err error
+			path, err = resolveConfigPath()
+			if err != nil {
+				a.settingsWindow.Update(func() {
+					a.status.Set("Cannot choose configuration folder: " + err.Error())
+					a.createLauncher()
+					a.showSettings()
+				})
+				return
+			}
+		}
 		cfg, err := config.Load(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			cfg, err = config.Defaults(), nil
 		}
 		if err != nil {
-			a.mainWindow.Update(func() {
+			a.settingsWindow.Update(func() {
 				if id == a.reloadID {
+					if initial {
+						a.configPath, a.configErr = path, err
+						a.createLauncher()
+					}
 					a.status.Set("Configuration could not be read: " + err.Error())
 					a.showSettings()
 				}
@@ -352,29 +382,22 @@ func (a *application) reload(initial bool) {
 				icons = preloadIcons(items, iconSize)
 			}
 		}
-		a.mainWindow.Update(func() {
-			if id != a.reloadID {
+		a.settingsWindow.Update(func() {
+			if id != a.reloadID || a.quitting {
 				return
 			}
-			oldCfg, oldAccel, oldSpec := a.cfg, a.hotkeyAccel, a.hotkeySpec
+			oldCfg := a.cfg
 			a.cfg = cfg
-			if linuxDesktop {
-				if scanErr == nil {
-					if err := a.registerCurrentHotkey(); err != nil {
-						if strings.Contains(err.Error(), "Error.NotAllowed") {
-							a.shortcutStatus.Set("Quit ahko and reopen it from the applications menu to request a shortcut.")
-						} else {
-							a.shortcutStatus.Set("Run ahko again to show it. Shortcut unavailable: " + err.Error())
-						}
-					}
+			if initial {
+				a.configPath = path
+			}
+			a.configErr = nil
+			if a.ready && !linuxDesktop {
+				if err := a.registerCurrentHotkey(); err != nil {
+					a.cfg = oldCfg
+					a.status.Set("Global shortcut could not be registered: " + err.Error())
+					return
 				}
-			} else if err := a.registerCurrentHotkey(); err != nil {
-				a.cfg, a.hotkeyAccel, a.hotkeySpec = oldCfg, oldAccel, oldSpec
-				a.status.Set("Global shortcut could not be registered: " + err.Error())
-				if initial {
-					a.showSettings()
-				}
-				return
 			}
 			if !a.settingsPreview.Peek() {
 				a.resetAppearance()
@@ -384,6 +407,9 @@ func (a *application) reload(initial bool) {
 				a.iconSignals[path] = ui.NewSignal(bitmap)
 			}
 			a.replaceRootItems(items)
+			if initial {
+				a.createLauncher()
+			}
 			if scanErr != nil {
 				a.status.Set(scanErr.Error())
 				if initial || cfg.WatchFolder != "" {
@@ -391,16 +417,25 @@ func (a *application) reload(initial bool) {
 				}
 			} else {
 				a.status.Set("")
-				if initial && a.firstRun {
-					a.status.Set("Choose a Watch Folder to finish setup.")
-					a.showSettings()
+				if !a.ready {
+					if !initial {
+						// First successful scan after Setup: discard its preview frame.
+						a.mainWindow.Destroy()
+						a.createLauncher()
+					}
+					a.mainWindow.OnReadyToShow(func() { a.launcherReady(id, initial) })
+					_, foregroundID := windows.Foreground()
+					if !a.positionLauncher(foregroundID) {
+						a.showSettings()
+					} else if a.settingsPreview.Peek() {
+						a.mainWindow.ShowInactive()
+					}
+				} else if linuxDesktop {
+					a.launcherReady(id, false)
 				}
 			}
 			if a.state.Visible {
 				a.updateInputRegion()
-			}
-			if linuxDesktop && initial && scanErr == nil && !a.firstRun {
-				a.showLauncher()
 			}
 			if !linuxDesktop && cfg.AutoUpdate {
 				a.checkUpdates(false)
@@ -448,7 +483,7 @@ func (a *application) showLauncher() {
 		a.showSettings()
 		return
 	}
-	if a.mainWindow == nil {
+	if a.mainWindow == nil || !a.ready {
 		return
 	}
 	hwnd, foregroundID := windows.Foreground()
@@ -732,7 +767,7 @@ func (a *application) loadStartupStatus() {
 	a.startupReady.Set(false)
 	go func() {
 		enabled, elevated, err := windows.StartupStatus(path)
-		a.mainWindow.Update(func() {
+		a.settingsWindow.Update(func() {
 			if id != a.startupLoadID {
 				return
 			}
@@ -838,9 +873,9 @@ func (a *application) showSettings() {
 		a.refreshPage()
 	}
 	if a.mainWindow != nil {
-		a.mainWindow.SetInputRegion([]mygo.Rectangle{})
 		_, foregroundID := windows.Foreground()
 		a.positionLauncher(foregroundID)
+		a.updateInputRegion()
 		a.mainWindow.ShowInactive()
 		a.settingsWindow.Show()
 		a.loadStartupStatus()

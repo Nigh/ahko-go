@@ -1,52 +1,59 @@
 package windows
 
 import (
-	"reflect"
+	"encoding/xml"
+	"slices"
 	"testing"
 )
 
-func TestQuoteWindowsArg(t *testing.T) {
-	for input, want := range map[string]string{
-		"schtasks.exe":              "schtasks.exe",
-		`C:\Program Files\ahko.exe`: `"C:\Program Files\ahko.exe"`,
-		`C:\Program Files\ahko\`:    `"C:\Program Files\ahko\\"`,
-		`path with "quote"`:         `"path with \"quote\""`,
-		"":                          `""`,
-	} {
-		if got := quoteWindowsArg(input); got != want {
-			t.Errorf("quoteWindowsArg(%q) = %q, want %q", input, got, want)
+func TestStartupTask(t *testing.T) {
+	const exe = `C:\工具 & Apps\ahko.exe`
+	const sid = "S-1-5-21-123-456-789-1000"
+	for _, test := range []struct {
+		admin bool
+		level string
+	}{{false, "LeastPrivilege"}, {true, "HighestAvailable"}} {
+		data, err := xml.Marshal(startupTask(exe, sid, test.admin))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var task taskXML
+		if err := xml.Unmarshal(data, &task); err != nil {
+			t.Fatal(err)
+		}
+		if !task.Enabled || !task.TriggerEnabled || task.TriggerUser != sid || task.User != sid ||
+			task.LogonType != "InteractiveToken" || task.RunLevel != test.level || task.Command != exe ||
+			task.Arguments != "--ahko-startup-task" || task.TimeLimit != "PT0S" || task.BlockBattery || task.StopOnBattery {
+			t.Fatalf("unexpected logon task: %s", data)
 		}
 	}
 }
 
 func TestStartupTaskArgs(t *testing.T) {
-	tests := []struct {
-		name                      string
-		exe                       string
-		enabled, elevated, exists bool
-		want                      []string
+	const path = `C:\Temp Dir\task.xml`
+	for _, test := range []struct {
+		path   string
+		exists bool
+		want   []string
 	}{
-		{"create standard task", `C:\Program Files\ahko.exe`, true, false, false, []string{"/Create", "/TN", `\ahko-go`, "/TR", `"C:\Program Files\ahko.exe" --ahko-startup-task`, "/SC", "ONLOGON"}},
-		{"update existing standard task", `C:\ahko.exe`, true, false, true, []string{"/Create", "/TN", `\ahko-go`, "/TR", `C:\ahko.exe --ahko-startup-task`, "/SC", "ONLOGON", "/F"}},
-		{"create elevated task", "ahko.exe", true, true, false, []string{"/Create", "/TN", `\ahko-go`, "/TR", "ahko.exe --ahko-startup-task", "/SC", "ONLOGON", "/RL", "HIGHEST"}},
-		{"delete task", "", false, false, true, []string{"/Delete", "/TN", `\ahko-go`, "/F"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := startupTaskArgs(tt.exe, tt.enabled, tt.elevated, tt.exists); !reflect.DeepEqual(got, tt.want) {
-				t.Fatalf("startupTaskArgs() = %#v, want %#v", got, tt.want)
-			}
-		})
+		{path, false, []string{"/Create", "/TN", `\ahko-go`, "/XML", path}},
+		{path, true, []string{"/Create", "/TN", `\ahko-go`, "/XML", path, "/F"}},
+		{"", true, []string{"/Delete", "/TN", `\ahko-go`, "/F"}},
+	} {
+		if got := startupTaskArgs(test.path, test.exists); !slices.Equal(got, test.want) {
+			t.Errorf("got %q, want %q", got, test.want)
+		}
 	}
 }
+
 func TestOwnsStartupAction(t *testing.T) {
 	for _, tc := range []struct {
 		name, command, arguments string
 		want                     bool
 	}{
-		{"ahko marker", `C:\Program Files\ahko.exe`, startupTaskMarker, true},
-		{"quoted path", `"C:\Program Files\ahko.exe"`, startupTaskMarker, true},
-		{"wrong executable", `C:\Program Files\other.exe`, startupTaskMarker, false},
+		{"ahko marker", `C:\Program Files\ahko.exe`, StartupTaskMarker, true},
+		{"quoted path", `"C:\Program Files\ahko.exe"`, StartupTaskMarker, true},
+		{"wrong executable", `C:\Program Files\other.exe`, StartupTaskMarker, false},
 		{"missing marker", `C:\Program Files\ahko.exe`, "", false},
 		{"other path with same basename", `D:\other\ahko.exe`, "--other", false},
 	} {

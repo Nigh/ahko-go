@@ -35,6 +35,10 @@ func TestDecodeTaskXML(t *testing.T) {
 	if err != nil || !bytes.Equal(got, []byte(source)) {
 		t.Fatalf("UTF-8 BOM decode = %q, %v; want %q", got, err, source)
 	}
+	got, err = decodeTaskXML([]byte(`<?xml version="1.0" encoding="UTF-16"?>` + source))
+	if err != nil || string(got) != source {
+		t.Fatalf("scheduler encoding declaration: got %q, %v", got, err)
+	}
 	if _, err := decodeTaskXML([]byte{0xff, 0xfe, '<'}); err == nil {
 		t.Fatal("odd UTF-16 input accepted")
 	}

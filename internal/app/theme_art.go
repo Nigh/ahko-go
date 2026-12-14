@@ -10,21 +10,21 @@ import (
 func themePalette(theme string) cardPalette {
 	switch theme {
 	case "sakura":
-		return cardPalette{background: s.Hex("#fff1f4"), border: s.Hex("#df789a"), radius: 14}
+		return cardPalette{background: s.Hex("#fff1f4"), border: s.Hex("#df789a"), hover: s.Hex("#bf1459"), radius: 14}
 	case "neon":
-		return cardPalette{background: s.Hex("#100d24"), border: s.Hex("#9971ff"), radius: 16}
+		return cardPalette{background: s.Hex("#100d24"), border: s.Hex("#9971ff"), hover: s.Hex("#00eaff"), radius: 16}
 	case "cyberpunk":
-		return cardPalette{background: s.Hex("#101421"), border: s.Hex("#39e4de"), radius: 3}
+		return cardPalette{background: s.Hex("#101421"), border: s.Hex("#39e4de"), hover: s.Hex("#f9ef48"), radius: 3}
 	case "ice":
-		return cardPalette{background: s.Hex("#c5e8fa"), border: s.Hex("#62bce9"), radius: 11}
+		return cardPalette{background: s.Hex("#c5e8fa"), border: s.Hex("#62bce9"), hover: s.Hex("#006cc7"), radius: 11}
 	case "starry":
-		return cardPalette{background: s.Hex("#111838"), border: s.Hex("#929bea"), radius: 14}
+		return cardPalette{background: s.Hex("#111838"), border: s.Hex("#929bea"), hover: s.Hex("#ffe5a4"), radius: 14}
 	case "blueprint":
-		return cardPalette{background: s.Hex("#074676"), border: s.Hex("#8fe2ff"), radius: 4}
+		return cardPalette{background: s.Hex("#074676"), border: s.Hex("#8fe2ff"), hover: s.Hex("#67fff0"), radius: 4}
 	case "magical":
-		return cardPalette{background: s.Hex("#fae7ff"), border: s.Hex("#d984c5"), radius: 18}
+		return cardPalette{background: s.Hex("#fae7ff"), border: s.Hex("#d984c5"), hover: s.Hex("#9623c2"), radius: 18}
 	case "tarot":
-		return cardPalette{background: s.Hex("#261935"), border: s.Hex("#e1b979"), radius: 10}
+		return cardPalette{background: s.Hex("#261935"), border: s.Hex("#e1b979"), hover: s.Hex("#ffae49"), radius: 10}
 	default:
 		return cardPalette{background: s.RGB(28, 31, 39), border: s.RGB(116, 126, 144), radius: 12}
 	}
@@ -35,21 +35,32 @@ type artKey struct {
 	cardPalette
 }
 
+const (
+	backgroundLayer = iota
+	hoverLayer
+	frameLayer
+	layerCount
+)
+
 type themeCanvases struct {
 	artKey
-	tile, header [2]*ui.Canvas
+	tile, header [layerCount]*ui.Canvas
 }
 
 func (a *application) themeArt(tile bool) {
 	ui.Show(func() bool { return tile || a.previewTheme.Get() != "simple" }, func() {
-		for layer := range 2 {
+		for layer := range layerCount {
 			box := ui.Box().IgnoreInput(true).Style(
 				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0))
-			if layer == 0 {
+			switch layer {
+			case backgroundLayer:
 				box.Style(s.Dynamic(func() s.Attr {
 					alpha := a.previewOpacity.Get() / 100
-					return s.Of(s.Opacity(alpha), s.GroupHover(s.Opacity(min(1, alpha+.1))), s.GroupPressed(s.Opacity(alpha*.75)))
+					return s.Of(s.Opacity(alpha), s.GroupPressed(s.Opacity(alpha*.75)))
 				}))
+			case hoverLayer:
+				// Keep the highlight visible even at minimum background opacity.
+				box.Style(s.Opacity(0), s.GroupHover(s.Opacity(1)))
 			}
 			ui.Watch(func() artKey { return artKey{a.previewTheme.Get(), a.colors.Get()} }, func(key, _ artKey) {
 				if a.art.artKey != key {
@@ -60,10 +71,7 @@ func (a *application) themeArt(tile bool) {
 						scale := bounds.W / (2 * cardWidth)
 						p.Transform(ui.Matrix{A: scale, D: scale, X: bounds.X, Y: bounds.Y}, func() {
 							d := cardArtwork{Painter: p, edge: key.border}
-							d.simpleTile(layer, key.background)
-							if layer == 1 {
-								d.shortcutBadge(key)
-							}
+							d.simpleTile(layer, key)
 						})
 						return
 					}
@@ -75,13 +83,16 @@ func (a *application) themeArt(tile bool) {
 						*canvas = ui.NewCanvas(2*cardWidth, 2*height)
 						(*canvas).Draw(p, func(cp *ui.Painter) {
 							d := cardArtwork{cp, ui.Rect{W: 2 * cardWidth, H: float32(2 * height)}, 2 * key.radius, key.border}
-							if layer == 0 {
+							switch layer {
+							case backgroundLayer:
 								d.background(key.theme, key.background)
-							} else {
+							case hoverLayer:
+								d.highlight(key)
+							case frameLayer:
 								d.drawFrame(key.theme)
-							}
-							if tile && layer == 1 {
-								d.shortcutBadge(key)
+								if tile {
+									d.shortcutBadge(key)
+								}
 							}
 						})
 					}
@@ -109,16 +120,38 @@ func badgeCenter(theme string) float32 {
 	return 30
 }
 
-func (d cardArtwork) simpleTile(layer int, fill s.Color) {
+func (d cardArtwork) simpleTile(layer int, key artKey) {
 	var path ui.Path
 	path.MoveTo(1, 52).CubeTo(1, 46, 6, 42, 12, 44).
 		CubeTo(32, 51, 51, 32, 44, 12).CubeTo(42, 6, 46, 1, 52, 1).
 		LineTo(231, 1).QuadTo(255, 1, 255, 25).LineTo(255, 231).
 		QuadTo(255, 255, 231, 255).LineTo(25, 255).QuadTo(1, 255, 1, 231).Close()
-	if layer == 0 {
-		d.FillPath(&path, fill)
-	} else {
+	switch layer {
+	case backgroundLayer:
+		d.FillPath(&path, key.background)
+	case hoverLayer:
+		d.ClipPath(&path, func() { d.highlightPath(&path, key.hover) })
+	case frameLayer:
 		d.StrokePath(&path, 2, d.edge)
+		d.shortcutBadge(key)
+	}
+}
+
+func (d cardArtwork) highlightPath(path *ui.Path, ink s.Color) {
+	d.FillPath(path, ink.Alpha(.24))
+	d.StrokePath(path, 8, ink)
+}
+
+func (d cardArtwork) highlight(key artKey) {
+	if path, ok := d.tileOutline(key.theme); ok {
+		d.highlightPath(&path, key.hover)
+	} else if key.theme == "cyberpunk" {
+		path := d.cyberOutline()
+		d.highlightPath(&path, key.hover)
+	} else {
+		r, radius := d.inset(key.theme)
+		d.Fill(r, key.hover.Alpha(.24), radius)
+		d.Border(r, key.hover, 6, radius)
 	}
 }
 

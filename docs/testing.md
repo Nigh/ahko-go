@@ -64,10 +64,11 @@ Use a disposable Watch Folder and test on Windows 10/11 amd64. Do not run startu
 - [ ] 100%, 125%, 150%, and 200% DPI render without clipping.
 - [ ] Mixed-DPI monitors, negative coordinates, hotplug, and small work areas behave correctly.
 - [ ] Full-screen games, borderless full-screen apps, maximized windows, desktop, and shell windows follow the setting.
-- [ ] Click the gear to open Setup. Verify the topmost preview shows all 16 keys and restores the previous view on close. Right-click the gear to access the tray commands.
+- [ ] Cold start with 16 custom icons. Check that the shortcut activates only after rendering, the first grid is complete and Reload does not repeat the ready notification.
+- [ ] In every theme, hover populated and empty preview keys. Check that clicking does not launch items. Close Setup and verify normal hover and activation resume. Right-click the gear to access the tray commands.
 - [ ] Config save, legacy INI migration, and Reload preserve settings.
 - [ ] Repeated show/hide/category cycles do not grow handles or memory continuously.
-- [ ] Task Scheduler enable/disable, moved EXE repair, normal mode, UAC elevation, and UAC cancellation behave correctly.
+- [ ] In a disposable Windows account, accept and cancel manual launch elevation. Check normal and highest-privilege tasks at next sign-in without UAC, moved EXE repair and disabling startup.
 - [ ] Update installs only after approval; invalid hash/archive, timeout, and failed restart preserve and relaunch the prior EXE.
 - [ ] A clean Windows account can run the single EXE without AutoHotkey or developer tools.
 

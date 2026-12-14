@@ -3,6 +3,8 @@
 package windows
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/Nigh/ahko-go/internal/launcher"
@@ -385,13 +388,6 @@ func nonzeroError(err error) error {
 	return err
 }
 
-type taskXML struct {
-	Enabled   bool   `xml:"Settings>Enabled"`
-	RunLevel  string `xml:"Principals>Principal>RunLevel"`
-	Command   string `xml:"Actions>Exec>Command"`
-	Arguments string `xml:"Actions>Exec>Arguments"`
-}
-
 func StartupStatus(_ string) (enabled, elevated bool, err error) {
 	task, exists, err := readStartupTask()
 	if err != nil || !exists || !ownsStartupTask(task) {
@@ -405,7 +401,9 @@ func StartupMatches(exe string) (bool, error) {
 	if err != nil || !exists || !ownsStartupTask(task) {
 		return false, err
 	}
-	return strings.EqualFold(filepath.Clean(strings.Trim(task.Command, `"`)), filepath.Clean(exe)), nil
+	return task.TriggerEnabled && task.TriggerUser == task.User && task.LogonType == "InteractiveToken" &&
+		!task.BlockBattery && !task.StopOnBattery && task.TimeLimit == "PT0S" &&
+		strings.EqualFold(filepath.Clean(strings.Trim(task.Command, `"`)), filepath.Clean(exe)), nil
 }
 
 func SetStartup(exe string, enabled, elevated bool) error {
@@ -419,13 +417,122 @@ func SetStartup(exe string, enabled, elevated bool) error {
 	if !enabled && !exists {
 		return nil
 	}
-	runElevated := startupTaskNeedsElevation(elevated, exists, task.RunLevel)
-	return taskRun(runElevated, startupTaskArgs(exe, enabled, elevated, exists)...)
+	token := windows.GetCurrentProcessToken()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	sid := user.User.Sid.String()
+	if exists && task.User != sid {
+		return errors.New("startup task belongs to another Windows account")
+	}
+	if enabled && !ownsStartupAction(exe, StartupTaskMarker) {
+		return errors.New("startup requires the installed ahko.exe")
+	}
+	if startupTaskNeedsElevation(elevated, exists, task.RunLevel) {
+		admin, err := tokenElevated(token)
+		if err != nil {
+			return err
+		}
+		if !admin {
+			mode := "off"
+			if enabled {
+				mode = "standard"
+				if elevated {
+					mode = "admin"
+				}
+			}
+			return elevateStartup(exe, mode, sid)
+		}
+	}
+	path := ""
+	if enabled {
+		data, err := xml.Marshal(startupTask(exe, sid, elevated))
+		if err != nil {
+			return err
+		}
+		file, err := os.CreateTemp("", "ahko-task-*.xml")
+		if err != nil {
+			return err
+		}
+		path = file.Name()
+		defer os.Remove(path)
+		units := utf16.Encode([]rune("\ufeff" + string(data)))
+		payload, err := binary.Append(nil, binary.LittleEndian, units)
+		if err != nil {
+			file.Close()
+			return err
+		}
+		_, writeErr := file.Write(payload)
+		if err := errors.Join(writeErr, file.Close()); err != nil {
+			return err
+		}
+		// Don't allow another process to substitute its own action between
+		// writing the XML and schtasks importing it with our privileges.
+		name, err := windows.UTF16PtrFromString(path)
+		if err != nil {
+			return err
+		}
+		lock, err := windows.CreateFile(name, 0, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		if err != nil {
+			return err
+		}
+		defer windows.CloseHandle(lock)
+		actual, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(actual, payload) {
+			return errors.New("startup task XML changed before registration")
+		}
+	}
+	cmd, err := taskCommand(startupTaskArgs(path, exists)...)
+	if err != nil {
+		return err
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("schtasks: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// ConfigureStartup accepts only a fixed operation for this executable and
+// account. Never elevate an arbitrary command or a caller-supplied XML file.
+func ConfigureStartup(mode, sid string) error {
+	token := windows.GetCurrentProcessToken()
+	admin, err := tokenElevated(token)
+	if err != nil || !admin {
+		return windows.ERROR_ACCESS_DENIED
+	}
+	user, err := token.GetTokenUser()
+	if err != nil || user.User.Sid.String() != sid {
+		return windows.ERROR_ACCESS_DENIED
+	}
+	if mode != "admin" && mode != "standard" && mode != "off" {
+		return windows.ERROR_INVALID_PARAMETER
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return SetStartup(exe, mode != "off", mode == "admin")
+}
+
+func taskCommand(args ...string) (*exec.Cmd, error) {
+	dir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(filepath.Join(dir, "schtasks.exe"), args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	return cmd, nil
 }
 
 func readStartupTask() (taskXML, bool, error) {
-	cmd := exec.Command("schtasks.exe", "/Query", "/TN", `\ahko-go`, "/XML")
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	cmd, err := taskCommand("/Query", "/TN", `\ahko-go`, "/XML")
+	if err != nil {
+		return taskXML{}, false, err
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
@@ -444,7 +551,7 @@ func readStartupTask() (taskXML, bool, error) {
 	if err != nil {
 		return taskXML{}, false, fmt.Errorf("read ahko-go startup task: %w", err)
 	}
-	var task taskXML
+	task := taskXML{Enabled: true, TriggerEnabled: true}
 	if err := xml.Unmarshal(xmlData, &task); err != nil {
 		return taskXML{}, false, fmt.Errorf("read ahko-go startup task: %w", err)
 	}
@@ -466,35 +573,18 @@ func ownsStartupTask(task taskXML) bool {
 	return ownsStartupAction(task.Command, task.Arguments)
 }
 
-func taskRun(elevated bool, args ...string) error {
-	if !elevated {
-		cmd := exec.Command("schtasks.exe", args...)
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("schtasks %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-		}
-		return nil
-	}
-	executable, err := exec.LookPath("schtasks.exe")
-	if err != nil {
-		return err
-	}
-	quoted := make([]string, len(args))
-	for i, arg := range args {
-		quoted[i] = quoteWindowsArg(arg)
-	}
+func elevateStartup(executable, mode, sid string) error {
 	file, err := syscall.UTF16PtrFromString(executable)
 	if err != nil {
 		return err
 	}
 	verb, _ := syscall.UTF16PtrFromString("runas")
-	parameters, err := syscall.UTF16PtrFromString(strings.Join(quoted, " "))
+	parameters, err := syscall.UTF16PtrFromString("--configure-startup " + mode + " " + sid)
 	if err != nil {
 		return err
 	}
 	info := shellExecuteInfo{
-		Size: uint32(unsafe.Sizeof(shellExecuteInfo{})), Mask: 0x00000040,
+		Size: uint32(unsafe.Sizeof(shellExecuteInfo{})), Mask: shellExecuteNoCloseProcess | shellExecuteNoAsync,
 		Verb: verb, File: file, Parameters: parameters, Show: 0,
 	}
 	ok, _, callErr := proc(shell32, "ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
@@ -513,7 +603,7 @@ func taskRun(elevated bool, args ...string) error {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("schtasks exited with code %d", code)
+		return errors.New("could not update startup task; authorize with the same Windows account")
 	}
 	return nil
 }

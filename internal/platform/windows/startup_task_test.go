@@ -33,7 +33,7 @@ func TestStartupTaskFileExists(t *testing.T) {
 
 func TestStartupTaskXMLOwnership(t *testing.T) {
 	var task taskXML
-	data := `<Task><Actions><Exec><Command>C:\Program Files\ahko.exe</Command><Arguments>--ahko-startup-task</Arguments></Exec></Actions></Task>`
+	data := `<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec><Command>C:\Program Files\ahko.exe</Command><Arguments>--ahko-startup-task</Arguments></Exec></Actions></Task>`
 	if err := xml.Unmarshal([]byte(data), &task); err != nil {
 		t.Fatal(err)
 	}

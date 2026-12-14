@@ -22,11 +22,15 @@ func (a *application) applySettings(next config.Config, newAccel string) error {
 	}
 	oldCfg, oldPath := a.cfg, a.configPath
 	oldAccel := a.hotkeyAccel
-	registeredNew := !linuxDesktop && newAccel != oldAccel
+	registeredNew := !linuxDesktop && a.ready && newAccel != oldAccel
 	if registeredNew {
 		if err := mygo.GlobalShortcut.Register(newAccel, a.onHotkey); err != nil {
 			return fmt.Errorf("global shortcut could not be registered: %w", err)
 		}
+	}
+	manageStartup := !linuxDesktop && a.startupReady.Peek()
+	if !manageStartup {
+		next.AutoStart, next.AutoStartAdmin = oldCfg.AutoStart, oldCfg.AutoStartAdmin
 	}
 	a.saving.Set(true)
 	go func() {
@@ -40,7 +44,7 @@ func (a *application) applySettings(next config.Config, newAccel string) error {
 			return
 		}
 		var oldEnabled, oldElevated, taskChanged bool
-		if !linuxDesktop {
+		if manageStartup {
 			var taskErr error
 			oldEnabled, oldElevated, taskErr = windows.StartupStatus(a.exePath)
 			matches := true
@@ -78,12 +82,13 @@ func (a *application) applySettings(next config.Config, newAccel string) error {
 			a.configMu.Lock()
 			a.cfg, a.configPath = next, path
 			a.configMu.Unlock()
-			if !linuxDesktop {
+			if registeredNew {
 				a.hotkeyAccel, a.hotkeySpec = newAccel, spec
 			}
-			a.startupOn, a.startupAdmin = next.AutoStart, next.AutoStartAdmin
-			a.startupReady.Set(true)
-			a.firstRun, a.configErr = false, nil
+			if manageStartup {
+				a.startupOn, a.startupAdmin = next.AutoStart, next.AutoStartAdmin
+			}
+			a.configErr = nil
 			a.saving.Set(false)
 			a.status.Set("Settings saved.")
 			a.closeSettingsPreview()

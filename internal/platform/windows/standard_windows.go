@@ -20,6 +20,24 @@ func tokenElevated(token windows.Token) (bool, error) {
 	return elevated != 0, nil
 }
 
+// RequestElevation returns true only when a new process took over. Declining
+// UAC leaves the current process available for standard-user launches.
+func RequestElevation() (bool, error) {
+	elevated, err := tokenElevated(windows.GetCurrentProcessToken())
+	if err != nil || elevated {
+		return false, err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return false, err
+	}
+	err = shellOpen(exe, "runas")
+	if errors.Is(err, windows.ERROR_CANCELLED) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // ShellExecuteEx cannot take a token. Run the same Shell operation in a
 // short-lived copy of ahko using the current user's filtered UAC token.
 func launchStandard(token windows.Token, path string) error {

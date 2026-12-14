@@ -1,6 +1,7 @@
 package windows
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"unicode/utf16"
@@ -30,7 +31,7 @@ func decodeTaskXML(data []byte) ([]byte, error) {
 			for i := range units {
 				units[i] = order.Uint16(data[i*2:])
 			}
-			return []byte(string(utf16.Decode(units))), nil
+			data = []byte(string(utf16.Decode(units)))
 		}
 	}
 	if len(data) >= 3 && data[0] == 0xef && data[1] == 0xbb && data[2] == 0xbf {
@@ -39,5 +40,11 @@ func decodeTaskXML(data []byte) ([]byte, error) {
 	if !utf8.Valid(data) {
 		return nil, errInvalidTaskXML
 	}
-	return []byte(string(data)), nil
+	// schtasks can retain a UTF-16 declaration even for UTF-8 output.
+	if bytes.HasPrefix(data, []byte("<?xml ")) {
+		if _, body, ok := bytes.Cut(data, []byte("?>")); ok {
+			return body, nil
+		}
+	}
+	return data, nil
 }

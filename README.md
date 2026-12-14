@@ -50,7 +50,11 @@ The launcher shows at most 16 targets per page. Default keys follow `1 2 3 q w e
 
 On Windows, ahko launches items as a standard user by default, even when ahko itself runs as administrator. Only a `+` in the item's or category's leading brackets requests administrator rights. For example, `[q+]Tool.lnk` and `[+]Tools/Tool.lnk` run as administrator, but `[+]Tools/[-q]Tool.lnk` runs as a standard user. A `-` overrides `+`. `[+]` and `[-]` use automatic keys.
 
-ahko requests elevation through UAC only when needed. If Windows cannot provide a standard user token, ahko reports an error instead of launching as administrator. Windows still handles shortcut arguments, working directories, and any separate elevation request from the target itself.
+Manual Windows launches request UAC elevation unless already elevated. Cancel to continue as a standard user. If Windows cannot provide a standard user token, ahko reports an error instead of launching a standard item as administrator.
+
+For elevated startup, use an administrator account, select **Start with Windows** and **Run startup task as administrator**, save, and approve elevation if prompted. Task Scheduler then starts ahko at sign-in with highest privileges without another UAC prompt. Select only the first option for standard startup. Keep the executable in a fixed location other users cannot modify.
+
+ahko scans the folder, loads icons and draws the hidden launcher's first frame before enabling the shortcut and sending a ready notification. In Setup, hovering highlights even empty slots without activating items.
 
 ## Controls
 
