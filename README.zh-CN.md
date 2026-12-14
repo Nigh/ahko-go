@@ -4,6 +4,14 @@
 
 [English](README.md)
 
+## Ubuntu GNOME（Wayland，amd64）
+
+以普通用户运行 `bash scripts/install-linux.sh`。脚本会安装主程序 `~/.local/libexec/ahko`、启动脚本 `~/.local/bin/ahko`、桌面入口和图标。启动脚本先建立 systemd 用户作用域，确保 Portal 在 GTK 连接时能识别 ahko。退出旧实例后，从**应用程序菜单**启动 ahko，方便 GNOME 识别应用。首次启动时选择可信的监视目录。配置保存在 `$XDG_CONFIG_HOME/ahko-go/setting.ini`，默认路径为 `~/.config/ahko-go/setting.ini`。
+
+录制首选快捷键（默认 Alt+Q），保存后在 GNOME 弹窗中确认。桌面实际分配的按键可能不同，可在 More → Setup 查看。快捷键用于显示或隐藏正在运行的启动器。如果拒绝授权，可以再次保存以重试，也可以重新运行 ahko 唤起窗口。按卡片上的键进入目录或启动项目，反引号返回，Esc 隐藏。窗口位置由 GNOME 决定。
+
+可执行文件直接运行。可信的 `.desktop` 文件需赋予执行权限，启动器会用 `gio launch` 打开。其余文件和目录由 `gio open` 处理。Linux 版暂不支持管理员快捷项、Windows 启动任务、全屏检测和更新。
+
 ## 下载与运行
 
 带版本号的 Release 会发布 `ahko-windows-amd64.zip`，压缩包根目录包含 `ahko.exe`。不需要安装器。首个 Go 版本发布前，可从源码构建：

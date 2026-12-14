@@ -6,6 +6,7 @@ import (
 	"github.com/Nigh/ahko-go/internal/config"
 	"github.com/Nigh/ahko-go/internal/launcher"
 	"github.com/Nigh/ahko-go/internal/meta"
+	"github.com/Nigh/ahko-go/internal/platform"
 	"github.com/Nigh/ahko-go/internal/platform/windows"
 	"github.com/Nigh/ahko-go/internal/scanner"
 	"github.com/Nigh/ahko-go/internal/update"
@@ -14,10 +15,13 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 )
+
+const linuxDesktop = runtime.GOOS == "linux"
 
 const (
 	cardWidth   = 128
@@ -65,6 +69,8 @@ type application struct {
 	status                    *ui.Signal[string]
 	watchDraft                *ui.Signal[string]
 	shortcutDraft             *ui.Signal[ui.KeyShortcut]
+	shortcutStatus            *ui.Signal[string]
+	shortcutDeclined          bool
 	showAtDraft               *ui.Signal[string]
 	fullscreenDraft           *ui.Signal[bool]
 	autoStartDraft            *ui.Signal[bool]
@@ -82,7 +88,13 @@ type application struct {
 
 func Run() error {
 	a := newApplication()
-	mygo.App.OnSecondInstance(func([]string, string) { a.showLauncher() })
+	mygo.App.OnSecondInstance(func([]string, string) {
+		if linuxDesktop && a.settingsWindow != nil && a.settingsWindow.IsVisible() {
+			a.settingsWindow.Focus()
+			return
+		}
+		a.showLauncher()
+	})
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.cleanup() })
@@ -100,6 +112,7 @@ func newApplication() *application {
 		status:              ui.NewSignal(""),
 		watchDraft:          ui.NewSignal(""),
 		shortcutDraft:       ui.NewSignal(ui.KeyShortcut{}),
+		shortcutStatus:      ui.NewSignal("Save to request a shortcut from your desktop."),
 		showAtDraft:         ui.NewSignal("10 — Mouse display"),
 		fullscreenDraft:     ui.NewSignal(false),
 		autoStartDraft:      ui.NewSignal(false),
@@ -142,9 +155,16 @@ func (a *application) start() {
 	a.mainWindow = mygo.NewWindow(mygo.WindowOptions{
 		Title: meta.Name, Width: launcher.LauncherBaseWidth, Height: launcher.LauncherBaseHeight,
 		Hidden: true, Frameless: true, Transparent: true, AlwaysOnTop: true,
-		SkipTaskbar: true, DisableFocus: true, DisableShadow: true, DisableResize: true,
+		SkipTaskbar: true, DisableFocus: !linuxDesktop, DisableShadow: true, DisableResize: true,
 		Content: ui.View(a.launcherView),
 	})
+	if linuxDesktop {
+		a.mainWindow.OnBlur(func() {
+			if a.settingsWindow != nil && !a.settingsWindow.IsVisible() {
+				a.hideLauncher()
+			}
+		})
+	}
 	a.mainWindow.OnClose(func(e *mygo.CloseEvent) {
 		if a.quitting {
 			return
@@ -163,7 +183,9 @@ func (a *application) start() {
 		e.PreventDefault()
 		a.cancelSettings()
 	})
-	a.registerCurrentHotkey()
+	if !linuxDesktop {
+		a.registerCurrentHotkey()
+	}
 	a.createTray()
 	mygo.Screen.OnDisplaysChanged(a.displaysChanged)
 	a.loadStartupStatus()
@@ -203,10 +225,22 @@ func (a *application) registerCurrentHotkey() error {
 	if err != nil {
 		return err
 	}
-	if a.hotkeyAccel == accel {
+	if a.hotkeyAccel == accel && !a.shortcutDeclined {
 		return nil
 	}
-	if err := mygo.GlobalShortcut.Register(accel, a.onHotkey); err != nil {
+	var opts mygo.GlobalShortcutOptions
+	if linuxDesktop {
+		// Replace the portal session only after the new preference is saved.
+		if a.hotkeyAccel != "" {
+			mygo.GlobalShortcut.Unregister(a.hotkeyAccel)
+			a.hotkeyAccel = ""
+		}
+		a.shortcutDeclined = false
+		a.shortcutStatus.Set("Requested " + accel + ". Your desktop may ask for confirmation.")
+		opts.Description = "Show or hide ahko"
+		opts.OnKeys = a.shortcutBound
+	}
+	if err := mygo.GlobalShortcut.RegisterWith(accel, opts, a.onHotkey); err != nil {
 		return err
 	}
 	if a.hotkeyAccel != "" {
@@ -214,6 +248,15 @@ func (a *application) registerCurrentHotkey() error {
 	}
 	a.hotkeyAccel, a.hotkeySpec = accel, spec
 	return nil
+}
+
+func (a *application) shortcutBound(keys string) {
+	a.shortcutDeclined = keys == ""
+	if a.shortcutDeclined {
+		a.shortcutStatus.Set("No shortcut assigned. Save to retry, or run ahko again to show it.")
+		return
+	}
+	a.shortcutStatus.Set("Desktop shortcut: " + keys)
 }
 
 func acceleratorFromAHK(raw string) (string, config.Hotkey, error) {
@@ -320,7 +363,17 @@ func (a *application) reload(initial bool) {
 			}
 			oldCfg, oldAccel, oldSpec := a.cfg, a.hotkeyAccel, a.hotkeySpec
 			a.cfg = cfg
-			if err := a.registerCurrentHotkey(); err != nil {
+			if linuxDesktop {
+				if scanErr == nil {
+					if err := a.registerCurrentHotkey(); err != nil {
+						if strings.Contains(err.Error(), "Error.NotAllowed") {
+							a.shortcutStatus.Set("Quit ahko and reopen it from the applications menu to request a shortcut.")
+						} else {
+							a.shortcutStatus.Set("Run ahko again to show it. Shortcut unavailable: " + err.Error())
+						}
+					}
+				}
+			} else if err := a.registerCurrentHotkey(); err != nil {
 				a.cfg, a.hotkeyAccel, a.hotkeySpec = oldCfg, oldAccel, oldSpec
 				a.status.Set("Global shortcut could not be registered: " + err.Error())
 				if initial {
@@ -353,7 +406,10 @@ func (a *application) reload(initial bool) {
 			if a.state.Visible {
 				a.updateInputRegion()
 			}
-			if cfg.AutoUpdate {
+			if linuxDesktop && initial && scanErr == nil && !a.firstRun {
+				a.showLauncher()
+			}
+			if !linuxDesktop && cfg.AutoUpdate {
 				a.checkUpdates(false)
 			}
 		})
@@ -392,9 +448,7 @@ func (a *application) showLauncher() {
 		a.hideLauncher()
 		return
 	}
-	a.mainWindow.ShowInactive()
-	a.updateInputRegion()
-	a.startHooks()
+	a.presentLauncher()
 }
 
 func (a *application) hideLauncher() {
@@ -473,6 +527,17 @@ func (a *application) displaysChanged() {
 	}
 }
 
+func (a *application) presentLauncher() {
+	if linuxDesktop {
+		a.mainWindow.Show()
+		a.mainWindow.Focus()
+	} else {
+		a.mainWindow.ShowInactive()
+		a.startHooks()
+	}
+	a.updateInputRegion()
+}
+
 func (a *application) startHooks() {
 	if a.hookStop != nil {
 		return
@@ -513,16 +578,23 @@ func (a *application) handleInput(event windows.InputEvent) {
 		a.hideLauncher()
 		return
 	case vkBacktick:
-		a.state.Back()
-		if !a.state.Visible {
-			a.hideLauncher()
-		} else {
-			a.refreshPage()
-			a.updateInputRegion()
-		}
+		a.backOrHide()
 		return
 	}
-	key := keyName(event.Key)
+	a.activateKey(keyName(event.Key))
+}
+
+func (a *application) backOrHide() {
+	a.state.Back()
+	if !a.state.Visible {
+		a.hideLauncher()
+	} else {
+		a.refreshPage()
+		a.updateInputRegion()
+	}
+}
+
+func (a *application) activateKey(key string) {
 	for _, item := range a.visibleItems.Peek() {
 		if item.Key == key {
 			a.activate(item)
@@ -590,7 +662,7 @@ func (a *application) activate(item scanner.Item) {
 	a.hideLauncher()
 	path, name, privilege := item.Path, item.Name, item.Privilege
 	go func() {
-		if err := windows.Launch(path, privilege); err != nil {
+		if err := platform.Launch(path, privilege); err != nil {
 			a.mainWindow.Update(func() { a.showLaunchError(name, err) })
 		}
 	}()
@@ -604,7 +676,7 @@ func (a *application) showLaunchError(name string, err error) {
 }
 
 func (a *application) loadStartupStatus() {
-	if a.saving.Peek() {
+	if linuxDesktop || a.saving.Peek() {
 		return
 	}
 	a.startupLoadID++
@@ -750,9 +822,7 @@ func (a *application) closeSettingsPreview() {
 			if !a.positionLauncherAtScale(foregroundID, a.cfg.Scale) {
 				a.hideLauncher()
 			} else {
-				a.mainWindow.ShowInactive()
-				a.updateInputRegion()
-				a.startHooks()
+				a.presentLauncher()
 			}
 		}
 	}

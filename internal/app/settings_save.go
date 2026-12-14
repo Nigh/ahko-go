@@ -22,7 +22,7 @@ func (a *application) applySettings(next config.Config, newAccel string) error {
 	}
 	oldCfg, oldPath := a.cfg, a.configPath
 	oldAccel := a.hotkeyAccel
-	registeredNew := newAccel != oldAccel
+	registeredNew := !linuxDesktop && newAccel != oldAccel
 	if registeredNew {
 		if err := mygo.GlobalShortcut.Register(newAccel, a.onHotkey); err != nil {
 			return fmt.Errorf("global shortcut could not be registered: %w", err)
@@ -39,22 +39,26 @@ func (a *application) applySettings(next config.Config, newAccel string) error {
 			a.finishSettingsSave(registeredNew, newAccel, errors.New("Choose an existing Watch Folder."))
 			return
 		}
-		oldEnabled, oldElevated, taskErr := windows.StartupStatus(a.exePath)
-		matches := true
-		if taskErr == nil && next.AutoStart {
-			matches, taskErr = windows.StartupMatches(a.exePath)
-		}
-		if taskErr != nil && (next.AutoStart || oldCfg.AutoStart) {
-			a.finishSettingsSave(registeredNew, newAccel, fmt.Errorf("read startup task: %w", taskErr))
-			return
-		}
-		taskChanged := taskErr == nil && (next.AutoStart != oldEnabled ||
-			next.AutoStart && (next.AutoStartAdmin != oldElevated || !matches))
-		if taskChanged {
-			elevated := next.AutoStart && next.AutoStartAdmin
-			if err := windows.SetStartup(a.exePath, next.AutoStart, elevated); err != nil {
-				a.finishSettingsSave(registeredNew, newAccel, fmt.Errorf("update startup task: %w", err))
+		var oldEnabled, oldElevated, taskChanged bool
+		if !linuxDesktop {
+			var taskErr error
+			oldEnabled, oldElevated, taskErr = windows.StartupStatus(a.exePath)
+			matches := true
+			if taskErr == nil && next.AutoStart {
+				matches, taskErr = windows.StartupMatches(a.exePath)
+			}
+			if taskErr != nil && (next.AutoStart || oldCfg.AutoStart) {
+				a.finishSettingsSave(registeredNew, newAccel, fmt.Errorf("read startup task: %w", taskErr))
 				return
+			}
+			taskChanged = taskErr == nil && (next.AutoStart != oldEnabled ||
+				next.AutoStart && (next.AutoStartAdmin != oldElevated || !matches))
+			if taskChanged {
+				elevated := next.AutoStart && next.AutoStartAdmin
+				if err := windows.SetStartup(a.exePath, next.AutoStart, elevated); err != nil {
+					a.finishSettingsSave(registeredNew, newAccel, fmt.Errorf("update startup task: %w", err))
+					return
+				}
 			}
 		}
 		path, saveErr := a.writeConfigAt(oldPath, next)
@@ -68,20 +72,22 @@ func (a *application) applySettings(next config.Config, newAccel string) error {
 			return
 		}
 		a.mainWindow.Update(func() {
-			if oldAccel != "" && oldAccel != newAccel {
+			if registeredNew && oldAccel != "" {
 				mygo.GlobalShortcut.Unregister(oldAccel)
 			}
 			a.configMu.Lock()
 			a.cfg, a.configPath = next, path
 			a.configMu.Unlock()
-			a.hotkeyAccel, a.hotkeySpec = newAccel, spec
+			if !linuxDesktop {
+				a.hotkeyAccel, a.hotkeySpec = newAccel, spec
+			}
 			a.startupOn, a.startupAdmin = next.AutoStart, next.AutoStartAdmin
 			a.startupReady.Set(true)
 			a.firstRun, a.configErr = false, nil
 			a.saving.Set(false)
 			a.status.Set("Settings saved.")
 			a.closeSettingsPreview()
-			a.reload(false)
+			a.reload(linuxDesktop)
 		})
 	}()
 	return nil

@@ -16,6 +16,26 @@ import (
 )
 
 func (a *application) launcherView() {
+	if linuxDesktop {
+		ctx := ui.Current()
+		ui.Shortcut(0, ui.KeyEscape, a.hideLauncher)
+		ui.Shortcut(0, ui.KeyBackquote, func() {
+			if !ctx.ShortcutRepeated() {
+				a.backOrHide()
+			}
+		})
+		for _, key := range scanner.DefaultKeys {
+			shortcut, err := ui.ParseKeyShortcut(strings.ToUpper(key))
+			if err != nil {
+				continue
+			}
+			ui.Shortcut(0, shortcut.Key, func() {
+				if !ctx.ShortcutRepeated() {
+					a.activateKey(key)
+				}
+			})
+		}
+	}
 	a.colors = ui.NewMemo(a.palette)
 	ui.Current().Root().Style(s.Background(s.Transparent))
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent)).Children(func() {
@@ -26,15 +46,7 @@ func (a *application) launcherView() {
 }
 
 func (a *application) headerButton() {
-	ui.Box().Group().Style(a.headerStyle(0)).Role(ui.RoleButton).Label(a.title).OnClick(func() {
-		if a.state.Category >= 0 {
-			a.state.Back()
-			a.refreshPage()
-			a.updateInputRegion()
-		} else {
-			a.hideLauncher()
-		}
-	}).Children(func() {
+	ui.Box().Group().Style(a.headerStyle(0)).Role(ui.RoleButton).Label(a.title).OnClick(a.backOrHide).Children(func() {
 		a.themeArt()
 		ui.Text(a.title).Style(a.cardLabel(), s.SingleLine(true))
 	})
